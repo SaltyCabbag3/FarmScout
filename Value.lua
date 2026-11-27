@@ -55,31 +55,47 @@ function ns:BagValue(bag)
 end
 
 -- A mob's value per corpse from the observed layers (you + shared) and the external one
--- (Layers.lua): money per looted corpse (observed only: ForeverDB has no money data), items by
+-- (Layers.lua): money per looted corpse (logs pooled with forever-db's Drop Tables counts), items by
 -- each drop's blended chance x its average stack x item value, gathering per gathered corpse.
 -- Returns a table, or nil when nothing is known.
 function ns:MobValue(npc, name)
   local lines, o = self:DropLines(npc, name)
-  if #lines == 0 and not o then return nil end
+  local gold, _, _, goldKills = self:ExternalGold(npc)
+  if #lines == 0 and not o and not gold then return nil end
   local items, unknown = 0, 0
   for _, l in ipairs(lines) do
     local value = self:ItemValue(l.item)
     if value then items = items + (l.rate or 0) * l.stack * value else unknown = unknown + 1 end
   end
   local v = { items = items, unknown = unknown, looted = o and o.looted or 0 }
-  v.money = o and o.looted > 0 and o.money / o.looted or nil
+  local n = o and o.looted or 0
+  if n > 0 and gold then
+    v.money = (o.money + gold * goldKills) / (n + goldKills)
+  elseif n > 0 then
+    v.money = o.money / n
+  else
+    v.money = gold
+  end
   v.loot = (v.money or 0) + v.items
   if o and o.gathered > 0 then v.gather = self:BagValue(o.gather) / o.gathered end
   v.total = v.loot + (v.gather or 0)
   return v
 end
 
--- Kills per hour in a zone, from farming time; nil before enough data (2 minutes).
-function ns:ZoneRate(zone)
-  local z = zone and self.db.zones[zone]
-  if not z or z.seconds < 120 then return nil end
-  local kills = math.max(z.kills or 0, z.corpses or 0)
-  return kills * 3600 / z.seconds
+-- A node's or chest's value per opening (you + shared logs): money, items, total; nil if never opened.
+function ns:ObjectValue(id)
+  local o = self:ObservedObject(id)
+  if not o or o.opened == 0 then return nil end
+  local items, unknown = self:BagValue(o.items)
+  return { money = o.money / o.opened, items = items / o.opened, total = (o.money + items) / o.opened,
+           unknown = unknown, opened = o.opened }
+end
+
+-- Your pickpocketing of a mob: copper per pick, or nil.
+function ns:PickValue(npc)
+  local m = self.db.mobs[npc]
+  if not m or (m.picked or 0) == 0 then return nil end
+  return ((m.pickMoney or 0) + self:BagValue(m.pick or {})) / m.picked, m.picked
 end
 
 function ns.Money(copper)

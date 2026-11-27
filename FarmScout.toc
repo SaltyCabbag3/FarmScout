@@ -1,19 +1,21 @@
 ## Interface: 16001
 ## Title: FarmScout
-## Notes: Logs your kills and loot, values them with ProfScan/Auctionator prices, and ranks mobs, zones and nearby camps by gold per hour
-## Version: 0.3.1
+## Notes: Farming sessions with gold per hour; logs every kill, node, chest and catch with its loot; browse zones, dungeons and mobs with drop tables from your log, shared logs and ForeverDB
+## Version: 0.5.0
 ## SavedVariables: FarmScoutDB
 ## OptionalDeps: ProfScan, Auctionator, QuestieDB
-## X-Credits: Data from ForeverDB.net (https://foreverdb.net): dungeon loot and auction house market data (ForeverData.lua), GPL-3.0, and per-creature drop chances incl. Drop Tables contributors (CC BY-SA 4.0, https://github.com/valcheffnet/DropTables); see NOTICE.txt
+## X-Credits: Data from ForeverDB.net (https://foreverdb.net): dungeon loot and auction house market data (ForeverData.lua), GPL-3.0, and per-creature drop chances incl. Drop Tables contributors (CC BY-SA 4.0, https://github.com/valcheffnet/DropTables); open-world drops, money and skinning from forever-db (https://github.com/foreverfraddons/forever-db, GPL-3.0: QuestieDB, VMaNGOS, cMaNGOS, pfQuest (MIT, Shagu), Drop Tables contributors (CC BY-SA 4.0)) (WorldData.lua); see NOTICE.txt
 ## IconTexture: Interface\Icons\INV_Misc_Coin_17
 
 ForeverData.lua
+WorldData.lua
 CommunityData.lua
 Core.lua
 Stats.lua
 Layers.lua
 Share.lua
+Sessions.lua
 Value.lua
 Dungeons.lua
-Spots.lua
+Zones.lua
 UI.lua

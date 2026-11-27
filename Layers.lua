@@ -7,8 +7,12 @@ local _, ns = ...
               shipped in CommunityData.lua (made by tools/merge_shares.py). One entry per
               contributor (a random ID each install makes), so importing the same person again
               replaces their data instead of adding it twice.
-    external  ForeverDB's drop chances (ForeverData.lua): by NPC ID (boss loot, measured quest
-              item rates), else by name (other players' counts).
+    external  ForeverDB.net's drop chances (ForeverData.lua): by NPC ID (boss loot, measured
+              quest item rates), else by name (other players' counts); then forever-db's
+              (WorldData.lua) for every other item: open-world mobs, from Drop Tables' Forever
+              counts (d, 20+ kills) or merged estimates (x, mostly Classic 1.12). A measured
+              ForeverDB.net chance (f, q, m) wins over forever-db's; forever-db's wins over
+              a Classic one (c).
   Observed = personal + shared (all corpses FarmScout users looted). Each drop line compares
   observed counts with the external chance (Stats.lua) and gets a blended chance:
     no observations             the external chance
@@ -96,6 +100,38 @@ function ns:Observed(npc)
   return o or nil
 end
 
+-- A node's or chest's combined counts (you + shared logs).
+function ns:ObservedObject(id)
+  local o = { opened = 0, money = 0, items = {}, hits = {}, mine = 0, others = 0 }
+  local own = self.db.objects[id]
+  if own then
+    o.opened, o.money, o.mine = own.opened or 0, own.money or 0, own.opened or 0
+    o.name, o.kind, o.zone = own.name, own.kind, own.zone
+    for item, q in pairs(own.items or {}) do o.items[item] = q end
+    for item, h in pairs(own.hits or {}) do o.hits[item] = h end
+  end
+  for _, log in pairs(self:SharedLogs()) do
+    local s = log.objects and log.objects[id]
+    if s then
+      o.opened, o.money, o.others = o.opened + s.opened, o.money + s.money, o.others + s.opened
+      o.name, o.kind, o.zone = o.name or s.name, o.kind or s.kind, o.zone or s.zone
+      for item, q in pairs(s.items) do o.items[item] = (o.items[item] or 0) + q end
+      for item, h in pairs(s.hits) do o.hits[item] = (o.hits[item] or 0) + h end
+    end
+  end
+  if o.opened == 0 then return nil end
+  return o
+end
+
+function ns:ObservedObjectIds()
+  local ids = {}
+  for id in pairs(self.db.objects) do ids[id] = true end
+  for _, log in pairs(self:SharedLogs()) do
+    for id in pairs(log.objects or {}) do ids[id] = true end
+  end
+  return ids
+end
+
 -- Every NPC ID in the personal and shared layers.
 function ns:ObservedIds()
   local ids = {}
@@ -107,26 +143,52 @@ function ns:ObservedIds()
 end
 
 -- External -------------------------------------------------------------------------------
--- { [item] = { p = 0-1, n = sample, src = f|c|q|m } } for an NPC (by ID, else by name).
+-- { [item] = { p = 0-1, n = sample, src = f|c|q|m|d|x } } for an NPC (by ID, else by name).
 local externalCache = {}
+local function Parse(text, into, keep)
+  for item, pct, n, src in (text or ""):gmatch("(%d+):([%d%.]+):(%d+):(%a)") do
+    item = tonumber(item)
+    local old = into[item]
+    if not old or not keep(old) then
+      into[item] = { p = tonumber(pct) / 100, n = tonumber(n), src = src }
+    end
+  end
+end
 function ns:External(npc, name)
   local key = npc or name
   if externalCache[key] ~= nil then return externalCache[key] or nil end
-  local fdb = ns.FDB
+  local fdb, wdb = ns.FDB, ns.WDB
+  local out = {}
   local text = fdb and (fdb.creatures and fdb.creatures[npc] or name and fdb.creaturesByName and fdb.creaturesByName[name])
-  local out = false
-  if text then
-    out = {}
-    for item, pct, n, src in text:gmatch("(%d+):([%d%.]+):(%d+):(%a)") do
-      out[tonumber(item)] = { p = tonumber(pct) / 100, n = tonumber(n), src = src }
-    end
-  end
+  Parse(text, out, function() return false end)
+  Parse(npc and wdb and wdb.drops and wdb.drops[npc], out, function(old) return old.src ~= "c" end)
+  if next(out) == nil then out = false end
   externalCache[key] = out
   return out or nil
 end
 
+-- forever-db's money for an NPC: average copper per kill, smallest, largest (0 unknown), kills.
+function ns:ExternalGold(npc)
+  local g = npc and ns.WDB and ns.WDB.gold and ns.WDB.gold[npc]
+  if g then return g[1], g[2], g[3], g[4] end
+end
+
+-- forever-db's skinning or object loot: { [item] = 0-1 }.
+local function Chances(text)
+  local out = {}
+  for item, pct in (text or ""):gmatch("(%d+):([%d%.]+)") do out[tonumber(item)] = tonumber(pct) / 100 end
+  return out
+end
+function ns:ExternalSkin(npc)
+  return Chances(ns.WDB and ns.WDB.skin and ns.WDB.skin[npc])
+end
+function ns:ExternalObject(id)
+  return Chances(ns.WDB and ns.WDB.objects and ns.WDB.objects[id])
+end
+
 local SRC_TEXT = { f = "ForeverDB, measured in Forever", c = "ForeverDB, Classic's chance", q = "ForeverDB, quest item rate",
-                   m = "other players' counts (Drop Tables)" }
+                   m = "other players' counts (Drop Tables)", d = "forever-db, from Drop Tables' Forever counts",
+                   x = "forever-db, merged estimate (mostly Classic 1.12)" }
 ns.SRC_TEXT = SRC_TEXT
 
 -- Drop lines --------------------------------------------------------------------------------
@@ -164,6 +226,44 @@ function ns:DropLines(npc, name)
   table.sort(lines, function(a, b) return (a.rate or 0) > (b.rate or 0) end)
   return lines, o, ext
 end
+
+-- How much a mob's numbers can be trusted, from the corpses behind them:
+--   logged  corpses FarmScout users looted (you + shared): drop chances and money
+--   db      the largest sample behind the external chances or money for it (0 when they have
+--           none, e.g. Classic's or forever-db's merged estimates)
+-- level: none (no data), low (< 30 corpses in all, or only unsized chances), medium (< 100),
+-- high, or changed (a line contradicts the external chance, Stats.lua). Money: logs and
+-- forever-db's (Drop Tables' Forever counts).
+local CONF_COLOR = { none = "|cff808080", low = "|cffff8040", medium = "|cffffd040", high = "|cff40ff40",
+                     changed = "|cffff4040" }
+function ns:Confidence(npc, name)
+  local lines, o, ext = self:DropLines(npc, name)
+  local logged = o and o.looted or 0
+  local db, classicOnly = 0, ext ~= nil
+  for _, e in pairs(ext or {}) do
+    if e.n > db then db = e.n end
+    if e.src ~= "c" and e.src ~= "x" then classicOnly = false end
+  end
+  local _, _, _, goldKills = self:ExternalGold(npc)
+  if goldKills and goldKills > db then db = goldKills end
+  local changed, doubtful = 0, 0
+  for _, l in ipairs(lines) do
+    if l.check == "changed" then changed = changed + 1 elseif l.check == "doubtful" then doubtful = doubtful + 1 end
+  end
+  local level
+  if logged == 0 and not ext then level = "none"
+  elseif changed > 0 then level = "changed"
+  elseif logged + db >= 100 then level = "high"
+  elseif logged + db >= 30 then level = "medium"
+  else level = "low" end
+  local text = CONF_COLOR[level] .. level .. "|r"
+  if level ~= "none" then
+    text = text .. (" |cffaaaaaa%d+%d%s|r"):format(logged, db, classicOnly and logged == 0 and "c" or "")
+  end
+  return { level = level, text = text, logged = logged, db = db, classicOnly = classicOnly, changed = changed,
+           doubtful = doubtful, rank = ({ none = 0, low = 1, changed = 1.5, medium = 2, high = 3 })[level] }
+end
+ns.CONF_COLOR = CONF_COLOR
 
 -- How many lines of a mob don't fit: changed (p < 1%), doubtful (p < 5%), checked.
 function ns:CheckSummary(npc, name)

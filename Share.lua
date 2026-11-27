@@ -29,13 +29,31 @@ local function EncodeMob(npc, m)
     Clean(m.zone), Clean(m.name or (ns.db.names and ns.db.names[npc])), table.concat(items, ","), table.concat(gather, ","))
 end
 
+-- Nodes and chests: "o<id>,opened,money,kind,zone,name;item:qty:hits,..." (readers before 0.4
+-- skip them: their ID isn't a number).
+local function EncodeObject(id, o)
+  local items = {}
+  for item, q in pairs(o.items or {}) do
+    items[#items + 1] = ("%d:%d:%d"):format(item, q, o.hits and o.hits[item] or math.min(q, o.opened or q))
+  end
+  return ("o%d,%d,%d,%s,%s,%s;%s"):format(id, o.opened or 0, o.money or 0, Clean(o.kind), Clean(o.zone), Clean(o.name),
+    table.concat(items, ","))
+end
+
 -- Your log as a share string.
 function ns:ExportShare()
-  local mobs = {}
+  local entries, mobs = {}, 0
   for npc, m in pairs(self.db.mobs) do
-    if (m.looted or 0) > 0 or (m.gathered or 0) > 0 then mobs[#mobs + 1] = EncodeMob(npc, m) end
+    if (m.looted or 0) > 0 or (m.gathered or 0) > 0 then
+      entries[#entries + 1] = EncodeMob(npc, m)
+      mobs = mobs + 1
+    end
   end
-  return ("%s|%s|%d|%s"):format(VERSION, self:Contributor(), time(), table.concat(mobs, "~")), #mobs
+  for id, o in pairs(self.db.objects or {}) do
+    if (o.opened or 0) > 0 then entries[#entries + 1] = EncodeObject(id, o) end
+  end
+  return ("%s|%s|%d|%s"):format(VERSION, self:Contributor(), time(), table.concat(entries, "~")), mobs,
+    #entries - mobs
 end
 
 -- A share string -> { id =, at =, mobs = { [npc] = { looted, money, gathered, level, zone, name,
@@ -44,7 +62,19 @@ function ns.ParseShare(text)
   if type(text) ~= "string" then return nil end
   local version, id, at, body = text:match("^%s*(FS%d+)|([%w]+)|(%d+)|(.-)%s*$")
   if version ~= VERSION then return nil end
-  local log = { id = id, at = tonumber(at), mobs = {} }
+  local log = { id = id, at = tonumber(at), mobs = {}, objects = {} }
+  for entry in body:gmatch("[^~]+") do
+    local obj, head, items = entry:match("^o(%d+),([^;]*);?(.*)$")
+    if obj then
+      local opened, money, kind, zone, name = strsplit(",", head or "")
+      local o = { opened = tonumber(opened) or 0, money = tonumber(money) or 0, kind = kind ~= "" and kind or nil,
+                  zone = zone ~= "" and zone or nil, name = name ~= "" and name or nil, items = {}, hits = {} }
+      for item, q, h in (items or ""):gmatch("(%d+):(%d+):(%d+)") do
+        o.items[tonumber(item)], o.hits[tonumber(item)] = tonumber(q), tonumber(h)
+      end
+      log.objects[tonumber(obj)] = o
+    end
+  end
   for mob in body:gmatch("[^~]+") do
     local head, items, gather = mob:match("^([^;]*);([^;]*);?(.*)$")
     local npc, looted, money, gathered, level, zone, name = strsplit(",", head or "")
@@ -130,11 +160,11 @@ local function Build()
   export:SetPoint("BOTTOMRIGHT", -110, 12)
   export:SetText("Export")
   export:SetScript("OnClick", function()
-    local text, n = ns:ExportShare()
+    local text, n, objects = ns:ExportShare()
     box:SetText(text)
     box:SetFocus()
     box:HighlightText()
-    status:SetText(("Your log: %d mobs. Ctrl+C to copy."):format(n))
+    status:SetText(("Your log: %d mobs, %d nodes and chests. Ctrl+C to copy."):format(n, objects))
   end)
   local import = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
   import:SetSize(90, 22)

@@ -1,7 +1,8 @@
 FarmScout - where its parts come from, and under which terms
 ==============================================================
 
-FarmScout's code (Core.lua, Value.lua, Dungeons.lua, Spots.lua, UI.lua, tools/) is
+FarmScout's code (Core.lua, Sessions.lua, Value.lua, Layers.lua, Stats.lua, Share.lua,
+Dungeons.lua, Zones.lua, UI.lua, tools/) is
 licensed under the GNU General Public License v3.0 (COPYING.txt), because it ships
 data under that licence.
 
@@ -21,6 +22,24 @@ ForeverData.lua: Data from ForeverDB.net (https://foreverdb.net)
   GPL-3.0. Credit: "Drop Tables contributors, https://github.com/valcheffnet/DropTables".
   Classic loot chances: CMaNGOS classic-db (https://github.com/cmangos/classic-db),
   GPL-3.0, Copyright (C) the CMaNGOS project and its contributors.
+
+WorldData.lua: data from forever-db (https://github.com/foreverfraddons/forever-db)
+  Copied by tools/import_forever_db.py from forever-db's data addon (ForeverDB_Full and
+  ForeverDB): per-creature drop chances, money per kill, skinning and object (node, chest)
+  loot. forever-db's merged data is distributed under the GNU GPL v3; it is built from:
+  - QuestieDB (https://github.com/Questie/QuestieDB), GPL-3.0;
+  - VMaNGOS world database (https://github.com/vmangos/core), GPL-2.0-or-later, used under
+    GPL-3.0;
+  - cMaNGOS classic-db (https://github.com/cmangos/classic-db), GPL-3.0;
+  - pfQuest database (https://github.com/shagu/pfQuest), MIT licence, Copyright (c)
+    2017-2021 Eric Mauser (Shagu): licenses/forever-db-LICENSE-pfQuest.txt;
+  - Drop Tables contributors, https://github.com/valcheffnet/DropTables: loot counts, money
+    and skinning recorded on WoW Forever, data licensed CC BY-SA 4.0 and changed by
+    forever-db (turned into chances per kill and gold per kill); they include counts from
+    Blackthornes Farmer (MIT, Copyright (c) 2026 Blackthornes), "Data from Efficient Games
+    (https://efficient.games), licensed under CC BY 4.0" and "Data from Everloot
+    (https://everloot.app), CC BY-SA 4.0". licenses/forever-db-LICENSE-DropTables.txt.
+  forever-db's own source list and terms: licenses/forever-db-LICENSE-DATA.txt.
 
 CommunityData.lua: FarmScout users' shared logs (tools/merge_shares.py), contributed under
 FarmScout's licence by the players who shared them.

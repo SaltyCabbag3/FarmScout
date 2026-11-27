@@ -29,8 +29,8 @@ def clean(s):
     return re.sub(r"[|~;,:]", " ", str(s or ""))
 
 
-def encode(contributor, at, mobs):
-    """The share string for a log table (same format as Share.lua)."""
+def encode(contributor, at, mobs, objects=None):
+    """The share string for a log table (same format as Share.lua): mobs, then nodes and chests."""
     parts = []
     for npc, m in luadata.as_dict(mobs).items():
         m = luadata.as_dict(m)
@@ -44,6 +44,16 @@ def encode(contributor, at, mobs):
         parts.append("%d,%d,%d,%d,%d,%s,%s;%s;%s" % (int(npc), looted, int(m.get("money") or 0), gathered,
                                                      int(m.get("level") or 0), clean(m.get("zone")),
                                                      clean(m.get("name")), items, gather))
+    for oid, o in luadata.as_dict(objects).items():
+        o = luadata.as_dict(o)
+        opened = int(o.get("opened") or 0)
+        if not opened:
+            continue
+        hits = luadata.as_dict(o.get("hits"))
+        items = ",".join("%d:%d:%d" % (int(i), int(q), int(hits.get(i, min(int(q), opened))))
+                         for i, q in luadata.as_dict(o.get("items")).items())
+        parts.append("o%d,%d,%d,%s,%s,%s;%s" % (int(oid), opened, int(o.get("money") or 0), clean(o.get("kind")),
+                                                clean(o.get("zone")), clean(o.get("name")), items))
     return "FS1|%s|%d|%s" % (contributor, int(at), "~".join(parts))
 
 
@@ -55,10 +65,11 @@ def shares_from(path, text):
         db = luadata.as_dict(db)
         owner = db.get("contributor")
         if owner:
-            found.append((owner, int(path.stat().st_mtime), encode(owner, path.stat().st_mtime, db.get("mobs"))))
+            found.append((owner, int(path.stat().st_mtime),
+                          encode(owner, path.stat().st_mtime, db.get("mobs"), db.get("objects"))))
         for cid, log in luadata.as_dict(db.get("shared")).items():
             log = luadata.as_dict(log)
-            found.append((cid, int(log.get("at") or 0), encode(cid, log.get("at") or 0, log.get("mobs"))))
+            found.append((cid, int(log.get("at") or 0), encode(cid, log.get("at") or 0, log.get("mobs"), log.get("objects"))))
     return found
 
 
