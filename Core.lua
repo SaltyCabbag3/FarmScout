@@ -4,12 +4,13 @@ local ADDON, ns = ...
   FarmScout: what farming is worth, measured by you.
 
   Logging (this file)
-    Kills    PARTY_KILL in the combat log: your (or your party's) killing blows, by NPC ID.
+    Kills    counted from looted corpses: this client doesn't let addons register for the
+             combat log (a protected action), so unlooted kills aren't seen.
     Loot     LOOT_READY: every slot's source corpse (GetLootSourceInfo, so area loot of
              several corpses is split correctly), its money and items. Each corpse counts
              once. A loot window opened by Skinning, Herb Gathering or Mining is stored as
              that mob's gathering loot instead.
-    Time     Farming time per zone: the time between kills in the same zone, as long as the
+    Time     Farming time per zone: the time between looted corpses in the same zone, as long as the
              gap is under GAP seconds (longer gaps are travel, vendoring, AFK, and are not
              counted). Kills per hour and gold per hour come from it.
   Storage (FarmScoutDB)
@@ -30,7 +31,7 @@ function ns.Print(msg) print("|cffe6c34dFarmScout|r: " .. msg) end
 
 -- NPC ID from a creature GUID ("Creature-0-1-2-3-4-npcID-spawnUID"); nil for players, objects...
 function ns.NpcID(guid)
-  if type(guid) ~= "string" then return nil end
+  if type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) then return nil end
   local kind, _, _, _, _, id = strsplit("-", guid)
   if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
 end
@@ -50,10 +51,9 @@ local function Mob(id, name)
 end
 ns.Mob = Mob
 
--- Kills and farming time ---------------------------------------------------------------
--- Activity = a kill or a newly looted corpse. Farming time grows by the gap since the last
--- activity in the same zone when it is short enough. Corpses count too because combat log
--- access may be restricted on this client (then only looting is seen).
+-- Farming time -------------------------------------------------------------------------
+-- Activity = a newly looted corpse. Farming time grows by the gap since the last activity
+-- in the same zone when it is short enough.
 local lastActivity = {} -- [zone] = time of the last activity there (this session)
 
 local function ZoneData(zone)
@@ -73,18 +73,6 @@ local function Activity(zone)
   if prev and now - prev <= ns.GAP then z.seconds = z.seconds + (now - prev) end
   lastActivity[zone] = now
   return z
-end
-
-local function OnKill(guid, name)
-  local id = ns.NpcID(guid)
-  if not id then return end
-  local zone = Zone()
-  local m = Mob(id, name)
-  m.kills = m.kills + 1
-  m.zone = zone
-  local z = Activity(zone)
-  z.kills = z.kills + 1
-  ns:Changed()
 end
 
 -- Loot -------------------------------------------------------------------------------------
@@ -170,7 +158,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
       if FarmScoutDB[k] == nil then FarmScoutDB[k] = type(v) == "table" and {} or v end
     end
     ns.db = FarmScoutDB
-    self:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+    -- No COMBAT_LOG_EVENT_UNFILTERED: registering it is a protected action on this client
+    -- (ADDON_ACTION_FORBIDDEN), so kills are counted from looted corpses.
     self:RegisterEvent("LOOT_READY")
     self:RegisterEvent("LOOT_CLOSED")
     self:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
@@ -179,9 +168,6 @@ frame:SetScript("OnEvent", function(self, event, ...)
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
     local _, _, spellID = ...
     if IsGatherSpell(spellID) then lastGather = GetTime() end
-  elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
-    local _, sub, _, _, _, _, _, destGUID, destName = CombatLogGetCurrentEventInfo()
-    if sub == "PARTY_KILL" then OnKill(destGUID, destName) end
   elseif event == "LOOT_READY" then
     ReadLoot()
   elseif event == "LOOT_CLOSED" then

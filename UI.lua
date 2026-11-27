@@ -67,7 +67,7 @@ local function MobRows()
     if v then
       local rate = ns:ZoneRate(m.zone)
       local hour = rate and v.total * rate
-      local lines = { ("%d kills, %d corpses looted, %d gathered"):format(m.kills, m.looted, m.gathered),
+      local lines = { ("%d corpses looted, %d gathered"):format(m.looted, m.gathered),
                       "Money per corpse: " .. ns.Money(v.money) }
       local drops = {}
       for item, count in pairs(m.items) do drops[#drops + 1] = { item, count, false } end
@@ -108,8 +108,8 @@ local function ZoneRows()
     local hour = z.seconds >= 120 and z.value * 3600 / z.seconds or nil
     local kills = math.max(z.kills or 0, z.corpses or 0)
     rows[#rows + 1] = {
-      tip = name, lines = { ("%d kills, %d corpses looted in %s of farming"):format(z.kills or 0, z.corpses or 0, Duration(z.seconds)),
-                            ("Pauses over %d minutes between kills don't count."):format(ns.GAP / 60) },
+      tip = name, lines = { ("%d corpses looted in %s of farming"):format(kills, Duration(z.seconds)),
+                            ("Pauses over %d minutes between looted corpses don't count."):format(ns.GAP / 60) },
       sort = { name = name, seconds = z.seconds, kills = kills, rate = rate or -1, value = z.value, hour = hour or -1 },
       cells = { name, Duration(z.seconds), kills, rate and ("%.0f"):format(rate) or "-", ns.Money(z.value),
                 hour and ns.Money(hour) or "-" },
