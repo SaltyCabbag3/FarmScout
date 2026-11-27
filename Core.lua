@@ -208,10 +208,20 @@ SLASH_FARMSCOUT1 = "/farmscout"
 SLASH_FARMSCOUT2 = "/fs"
 SlashCmdList.FARMSCOUT = function(msg)
   msg = (msg or ""):lower():match("^%s*(.-)%s*$")
-  if msg == "reset" then
+  local region, ruleset = msg:match("^market%s+(%a%a)%s+(%a+)$")
+  if region then
+    ns.db.market = { region = region, ruleset = ruleset }
+    ns:Changed()
+    ns.Print(("Market prices: %s, %s realms (Blizzard's data via ForeverDB)."):format(region, ruleset))
+  elseif msg == "market auto" then
+    ns.db.market = nil
+    ns:Changed()
+    ns.Print("Market prices: region and ruleset from your realm's name again.")
+  elseif msg == "reset" then
     StaticPopup_Show("FARMSCOUT_RESET")
   elseif msg == "help" then
-    ns.Print("/fs - open the window; /fs reset - forget everything logged")
+    ns.Print("/fs - open the window; /fs reset - forget everything logged; "
+      .. "/fs market eu|us normal|pvp|rp|rppvp - which market prices to use (/fs market auto: from the realm name)")
   else
     ns:ToggleWindow()
   end

@@ -6,12 +6,17 @@ local _, ns = ...
                  vendor (its Buy/sell sources), with the quantity listed; an item with fewer
                  than MIN_LISTED listed counts at the vendor price (one listing is no market).
     Auctionator  else its last price, after the 5% cut, or the vendor price if better.
+    Market       else Blizzard's market price for your auction house (ForeverDB's data,
+                 Dungeons.lua), after the 5% cut, or the vendor price if better.
     Vendor       else what a vendor pays.
+  Whatever the price source, an item Blizzard's data says sells less than ILLIQUID times a
+  day on your auction house counts at the vendor price: a price nobody pays isn't income.
   Per mob: money and items per looted corpse, and gathering (skinning...) per gathered corpse.
 ]]
 
 local MIN_LISTED = 3
 local CUT = 0.05
+local ILLIQUID = 0.2 -- sales per day
 
 local function VendorPrice(id)
   local info = C_Item and C_Item.GetItemInfo and { C_Item.GetItemInfo(id) } or { GetItemInfo(id) }
@@ -21,6 +26,10 @@ end
 -- Copper per item and where it came from ("ProfScan AH", "AH", "vendor"), or nil.
 function ns:ItemValue(id)
   local vendor = VendorPrice(id) or 0
+  local market = self.Market and self:Market(id)
+  if market and market.perDay < ILLIQUID then
+    return vendor > 0 and vendor or nil, "vendor (rarely sells)"
+  end
   if ProfScanAPI and ProfScanAPI.SellValue then
     local net, via, listed = ProfScanAPI.SellValue(id)
     if net and (via == "vendor" or (listed or 0) >= MIN_LISTED) then
@@ -30,6 +39,7 @@ function ns:ItemValue(id)
     local ok, price = pcall(Auctionator.API.v1.GetAuctionPriceByItemID, "FarmScout", id)
     if ok and price and price * (1 - CUT) > vendor then return math.floor(price * (1 - CUT)), "AH" end
   end
+  if market and market.market * (1 - CUT) > vendor then return math.floor(market.market * (1 - CUT)), "market" end
   if vendor > 0 then return vendor, "vendor" end
   return nil
 end

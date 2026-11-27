@@ -8,13 +8,17 @@ local _, ns = ...
     Zones  farming time, kills per hour, gold per hour (loot valued when looted).
     Spots  hostile mobs with spawns in your current zone (QuestieDB): level range, spawn
            points, rough location, and your log's value per kill where you have one.
+    Dungeons  every instance's expected boss loot per clear (ForeverDB's drop chances x item
+           value, solo: you loot everything), per boss, and how much of it was measured in
+           Forever. Hover: each boss and its most valuable drops.
   Click a column title to sort. Mouse wheel scrolls.
 ]]
 
 local ROWS, ROW_H = 18, 18
 local win, tabs, list, info
 local infoSet -- a row builder wrote its own status line this refresh
-local state = { tab = "mobs", sort = { mobs = { "hour", true }, zones = { "hour", true }, spots = { "spawns", true } } }
+local state = { tab = "mobs", sort = { mobs = { "hour", true }, zones = { "hour", true }, spots = { "spawns", true },
+                                       dungeons = { "clear", true } } }
 
 local COLUMNS = {
   mobs = {
@@ -25,6 +29,10 @@ local COLUMNS = {
   zones = {
     { "Zone", 200, "name" }, { "Farming time", 90, "seconds" }, { "Kills", 60, "kills" },
     { "Kills/hour", 80, "rate" }, { "Looted", 90, "value" }, { "Gold/hour", 90, "hour" },
+  },
+  dungeons = {
+    { "Instance", 190, "name" }, { "Kind", 60, "kind" }, { "Levels", 60, "level" }, { "Bosses", 54, "bosses" },
+    { "Per clear", 90, "clear" }, { "Per boss", 84, "boss" }, { "Measured", 70, "measured" },
   },
   spots = {
     { "Mob", 190, "name" }, { "Level", 60, "level" }, { "Spawns", 60, "spawns" }, { "Where", 80, "where" },
@@ -150,6 +158,42 @@ local function SpotRows()
   return rows
 end
 
+local function DungeonRows()
+  infoSet = true
+  if not ns.FDB then
+    info:SetText("ForeverData.lua isn't loaded: run tools/import_foreverdb.py.")
+    return {}
+  end
+  local rows = {}
+  for _, inst in ipairs(ns.FDB.instances) do
+    local clear, measured, n, lines = 0, 0, 0, {}
+    for i, boss in ipairs(inst.bosses) do
+      local value, entries, share = ns:BossValue(boss)
+      clear, measured, n = clear + value, measured + share, n + 1
+      local top = {}
+      for k = 1, math.min(3, #entries) do
+        local e = entries[k]
+        top[k] = ("%s %.1f%%"):format(ItemName(e[1]), e[2])
+      end
+      lines[#lines + 1] = ("%d. %s: %s%s"):format(i, boss.name, ns.Money(value),
+        #top > 0 and ("  |cffaaaaaa(" .. table.concat(top, ", ") .. ")|r") or "")
+    end
+    local lo = tonumber((inst.lv or ""):match("^(%d+)")) or 0
+    lines[#lines + 1] = "Solo clear, you loot everything; item values as on the Mobs tab. Trash not included."
+    rows[#rows + 1] = {
+      tip = inst.name, lines = lines,
+      sort = { name = inst.name, kind = inst.kind, level = lo, bosses = n, clear = clear, boss = n > 0 and clear / n or 0,
+               measured = n > 0 and measured / n or 0 },
+      cells = { inst.name, inst.kind, inst.lv or "?", n, ns.Money(clear), ns.Money(n > 0 and clear / n or 0),
+                ("%d%%"):format(n > 0 and measured / n * 100 + 0.5 or 0) },
+    }
+  end
+  local region, ruleset, side = ns:MarketKey()
+  info:SetText(("Boss loot: ForeverDB (%s). Market: %s %s|%s (%s). Data from ForeverDB.net"):format(
+    ns.FDB.built or "?", region, ruleset, side, (ns:MarketDate() or "?"):sub(1, 10)))
+  return rows
+end
+
 -- Table -----------------------------------------------------------------------------------
 local function BuildList(parent)
   local t = CreateFrame("Frame", nil, parent)
@@ -235,7 +279,8 @@ function ns:Refresh(scrollOnly)
     info:SetText("")
     infoSet = false
     Layout(cols)
-    local rows = state.tab == "mobs" and MobRows() or state.tab == "zones" and ZoneRows() or SpotRows()
+    local rows = state.tab == "mobs" and MobRows() or state.tab == "zones" and ZoneRows()
+      or state.tab == "dungeons" and DungeonRows() or SpotRows()
     local key, desc = state.sort[state.tab][1], state.sort[state.tab][2]
     table.sort(rows, function(a, b)
       local x, y = a.sort[key], b.sort[key]
@@ -284,7 +329,7 @@ local function Build()
   close:SetPoint("TOPRIGHT", -2, -2)
   tabs = {}
   local prev
-  for _, t in ipairs({ { "mobs", "Mobs" }, { "zones", "Zones" }, { "spots", "Spots (this zone)" } }) do
+  for _, t in ipairs({ { "mobs", "Mobs" }, { "zones", "Zones" }, { "spots", "Spots (this zone)" }, { "dungeons", "Dungeons" } }) do
     local b = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
     b:SetSize(t[1] == "spots" and 130 or 90, 22)
     if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", 12, -28) end

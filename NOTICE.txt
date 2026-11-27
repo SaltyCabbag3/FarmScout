@@ -1,0 +1,20 @@
+FarmScout - where its parts come from, and under which terms
+==============================================================
+
+FarmScout's code (Core.lua, Value.lua, Dungeons.lua, Spots.lua, UI.lua, tools/) is
+licensed under the GNU General Public License v3.0 (COPYING.txt), because it ships
+data under that licence.
+
+ForeverData.lua: Data from ForeverDB.net (https://foreverdb.net)
+  Copied by tools/import_foreverdb.py from ForeverDB's Data/Loot.lua (dungeon and raid
+  bosses and their loot with drop chances; chances labelled f were measured by ForeverDB
+  players in WoW Forever, c are Classic's from CMaNGOS classic-db, GPL-3.0) and
+  Data/Market.lua (Blizzard's auction house market data as ForeverDB publishes it).
+  ForeverDB's data is Copyright (C) 2026 ForeverDB.net, GPL-3.0 with an attribution
+  term: reuse requires the credit "Data from ForeverDB.net (https://foreverdb.net)",
+  which is kept in the file's header, in FarmScout.toc and in the Dungeons tab.
+  Classic loot chances: CMaNGOS classic-db (https://github.com/cmangos/classic-db),
+  GPL-3.0, Copyright (C) the CMaNGOS project and its contributors.
+
+Optional, read at run time (not shipped): ProfScan's price API, Auctionator's API,
+QuestieDB's NPC data (GPL-3.0).
