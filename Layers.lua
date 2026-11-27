@@ -236,8 +236,8 @@ end
 -- forever-db's (Drop Tables' Forever counts).
 local CONF_COLOR = { none = "|cff808080", low = "|cffff8040", medium = "|cffffd040", high = "|cff40ff40",
                      changed = "|cffff4040" }
-function ns:Confidence(npc, name)
-  local lines, o, ext = self:DropLines(npc, name)
+function ns:Confidence(npc, name, lines, o, ext)
+  if not lines then lines, o, ext = self:DropLines(npc, name) end
   local logged = o and o.looted or 0
   local db, classicOnly = 0, ext ~= nil
   for _, e in pairs(ext or {}) do

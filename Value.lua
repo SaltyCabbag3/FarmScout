@@ -23,8 +23,21 @@ local function VendorPrice(id)
   return info[11]
 end
 
--- Copper per item and where it came from ("ProfScan AH", "AH", "vendor"), or nil.
+-- Copper per item and where it came from ("ProfScan AH", "AH", "vendor"), or nil. Kept for
+-- ITEM_TTL seconds once the game knows the item (lists of every mob ask for thousands).
+local itemCache = {}
+local ITEM_TTL = 300
+local ItemValueNow
 function ns:ItemValue(id)
+  local c = itemCache[id]
+  local now = GetTime()
+  if c and now - c.at < ITEM_TTL then return c.v, c.via end
+  local v, via = ItemValueNow(self, id)
+  if VendorPrice(id) then itemCache[id] = { v = v, via = via, at = now } end
+  return v, via
+end
+
+function ItemValueNow(self, id)
   local vendor = VendorPrice(id) or 0
   local market = self.Market and self:Market(id)
   if market and market.perDay < ILLIQUID then
@@ -58,8 +71,8 @@ end
 -- (Layers.lua): money per looted corpse (logs pooled with forever-db's Drop Tables counts), items by
 -- each drop's blended chance x its average stack x item value, gathering per gathered corpse.
 -- Returns a table, or nil when nothing is known.
-function ns:MobValue(npc, name)
-  local lines, o = self:DropLines(npc, name)
+function ns:MobValue(npc, name, lines, o)
+  if not lines then lines, o = self:DropLines(npc, name) end
   local gold, _, _, goldKills = self:ExternalGold(npc)
   if #lines == 0 and not o and not gold then return nil end
   local items, unknown = 0, 0
@@ -80,6 +93,25 @@ function ns:MobValue(npc, name)
   if o and o.gathered > 0 then v.gather = self:BagValue(o.gather) / o.gathered end
   v.total = v.loot + (v.gather or 0)
   return v
+end
+
+-- A mob's value and confidence (Layers.lua), kept until its data changes (Core.lua calls
+-- ns:Changed(npc)) or for STAT_TTL seconds (prices move): lists of every mob in the game
+-- would otherwise work out thousands of drop tables at each redraw.
+local statCache = {}
+local STAT_TTL = 300
+function ns:MobStats(npc, name)
+  local c = statCache[npc]
+  local now = GetTime()
+  if c and now - c.at < STAT_TTL then return c.v, c.conf end
+  local lines, o, ext = self:DropLines(npc, name)
+  local v, conf = self:MobValue(npc, name, lines, o), self:Confidence(npc, name, lines, o, ext)
+  statCache[npc] = { v = v, conf = conf, at = now }
+  return v, conf
+end
+
+function ns:InvalidateStats(npc)
+  if npc then statCache[npc] = nil else wipe(statCache) end
 end
 
 -- A node's or chest's value per opening (you + shared logs): money, items, total; nil if never opened.

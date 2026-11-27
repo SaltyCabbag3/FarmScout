@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: FarmScout
 ## Notes: Farming sessions with gold per hour; logs every kill, node, chest and catch with its loot; browse zones, dungeons and mobs with drop tables from your log, shared logs and ForeverDB
-## Version: 0.5.0
+## Version: 0.6.0
 ## SavedVariables: FarmScoutDB
 ## OptionalDeps: ProfScan, Auctionator, QuestieDB
 ## X-Credits: Data from ForeverDB.net (https://foreverdb.net): dungeon loot and auction house market data (ForeverData.lua), GPL-3.0, and per-creature drop chances incl. Drop Tables contributors (CC BY-SA 4.0, https://github.com/valcheffnet/DropTables); open-world drops, money and skinning from forever-db (https://github.com/foreverfraddons/forever-db, GPL-3.0: QuestieDB, VMaNGOS, cMaNGOS, pfQuest (MIT, Shagu), Drop Tables contributors (CC BY-SA 4.0)) (WorldData.lua); see NOTICE.txt
@@ -18,4 +18,5 @@ Sessions.lua
 Value.lua
 Dungeons.lua
 Zones.lua
+Filter.lua
 UI.lua

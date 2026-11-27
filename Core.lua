@@ -143,6 +143,7 @@ local function DeadOrLooted(guid, id, how)
   killed[guid] = true
   local m = Mob(id)
   if how == "dead" then m.seenDead = (m.seenDead or 0) + 1 end
+  ns:Changed(false)
   ns:SessionKill(id, "guid")
 end
 
@@ -245,7 +246,7 @@ local function ReadLoot()
   local targetName = now - cast.targetAt < 6 and cast.target or nil
   local zone = Zone()
   local counted = {} -- [guid or key] = true: sources counted in this window
-  local touched = false
+  local touched, mobs = false, {}
   for slot = 1, GetNumLootItems() do
     local slotType = GetLootSlotType(slot)
     local item = slotType == Enum.LootSlotType.Item and ItemID(GetLootSlotLink(slot)) or nil
@@ -265,6 +266,7 @@ local function ReadLoot()
         counted[guid] = true
         touched = true
         local m, o
+        if id and (kind == "corpse" or kind == "gather" or kind == "pickpocket") then mobs[id] = true end
         if kind == "corpse" then
           m = Mob(id)
           if first then
@@ -316,7 +318,10 @@ local function ReadLoot()
   if not special and not fishing then
     for guid in pairs(counted) do seen[guid] = true end
   end
-  if touched then ns:Changed() end
+  if touched then
+    for id in pairs(mobs) do ns:InvalidateStats(id) end
+    ns:Changed(false)
+  end
 end
 
 -- Events --------------------------------------------------------------------------------
@@ -376,9 +381,16 @@ frame:SetScript("OnEvent", function(self, event, ...)
   end
 end)
 
--- The window redraws when data changed (UI.lua).
+-- The window redraws when data changed (UI.lua). Changed(npc): that mob's data changed;
+-- Changed(false): nothing a mob's value depends on (sessions, kills, nodes); Changed(): anything
+-- may have (imports, reset, market), so every cached mob value is worked out again.
 ns.changeGen = 0
-function ns:Changed()
+function ns:Changed(npc)
+  if npc == nil then
+    if self.InvalidateStats then self:InvalidateStats() end
+  elseif npc then
+    self:InvalidateStats(npc)
+  end
   self.dirty = true
   self.changeGen = self.changeGen + 1
 end

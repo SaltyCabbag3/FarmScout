@@ -6,7 +6,9 @@ local _, ns = ...
               kills, nodes, other sources, money, items, total and gold per hour.
               -> a session: each source (mob, node, chest, fishing...) with what it gave,
                  or (Items) every item obtained.
-    Mobs      every mob, node and chest in your log or the shared logs: per kill or opening.
+    Mobs      every mob in the game's zones and instances (QuestieDB, ForeverDB's bosses, logs):
+              level, type, zone, value per kill, confidence.
+    My log    every mob, node and chest in your log or the shared logs: per kill or opening.
     Zones     every zone with hostile mobs (QuestieDB) or loot logged: average mob level (the default sort), advised level range, mobs, how
               many have drop data, best and average value per kill, confidence.
               -> a zone: its mobs (camp size, where, value per kill, confidence), nodes,
@@ -15,15 +17,21 @@ local _, ns = ...
               -> an instance: its bosses and other mobs.
     Any mob   -> its loot table: what FarmScout users saw (you + shared), ForeverDB's chance
               and sample, the check between them, the chance used, value and per kill.
+  Filter (Filter.lua): level range and mob types; Mobs, My log, Zones, Dungeons and their pages
+  count only the mobs that pass. Search: rows whose name (or, for zones and instances, one of
+  their mobs, for mobs their zone) contains the text.
   Click a column title to sort; mouse wheel scrolls; shift-click an item links it.
 ]]
 
 local ROWS, ROW_H = 18, 18
-local win, tabs, list, info, crumb
+local win, tabs, list, info, crumb, searchBox
 local tools = {} -- toolbar buttons, right-most first
-local state = { tab = "session", stacks = { session = {}, mobs = {}, zones = {}, dungeons = {} }, sort = {} }
-local TAB_VIEW = { session = "sessions", mobs = "mobs", zones = "zones", dungeons = "dungeons" }
-local TAB_TITLE = { session = "Sessions", mobs = "Mobs", zones = "Zones", dungeons = "Dungeons" }
+local state = { tab = "session", stacks = { session = {}, mobs = {}, logged = {}, zones = {}, dungeons = {} }, sort = {},
+                search = {} }
+local TAB_VIEW = { session = "sessions", mobs = "mobs", logged = "logged", zones = "zones", dungeons = "dungeons" }
+local TAB_TITLE = { session = "Sessions", mobs = "Mobs", logged = "My log", zones = "Zones", dungeons = "Dungeons" }
+-- views the mob filter applies to
+local FILTERED = { mobs = true, logged = true, zones = true, zone = true, dungeons = true, dungeon = true }
 
 local function Text(parent, font, justify)
   local fs = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
@@ -250,72 +258,35 @@ VIEWS.sessionItems = {
   end,
 }
 
--- Mobs ----------------------------------------------------------------------------------------
-VIEWS.mobs = {
-  columns = {
-    { "Mob", 170, "name" }, { "Lvl", 34, "level" }, { "You", 44, "mine" }, { "Others", 50, "others" },
-    { "Money", 70, "money" }, { "Items", 70, "items" }, { "Gather", 64, "gather" }, { "Per kill", 76, "total" },
-    { "Confidence", 90, "conf" }, { "Check", 80, "check" },
-  },
-  sort = { "total", true },
-  rows = function()
-    local rows = {}
-    for id in pairs(ns:ObservedIds()) do
-      local o = ns:Observed(id)
-      local v = o and ns:MobValue(id, o.name)
-      if v then
-        local name = ns:MobName(id, o.name)
-        local conf = ns:Confidence(id, o.name)
-        local check = conf.changed > 0 and ("|cffff4040%d changed|r"):format(conf.changed)
-          or conf.doubtful > 0 and ("|cffffa040%d doubtful|r"):format(conf.doubtful) or (GREY .. "-|r")
-        rows[#rows + 1] = {
-          tip = name,
-          lines = { ("%d corpses looted (%d by you, %d by %d other%s), %d gathered"):format(o.looted, o.mine, o.others,
-                      o.contributors, o.contributors == 1 and "" or "s", o.gathered),
-                    o.zone and ("Zone: " .. o.zone) or nil, CONF_HELP, "Click for its loot table." },
-          sort = { name = name, level = o.level or 0, mine = o.mine, others = o.others, money = v.money or 0,
-                   items = v.items, gather = v.gather or 0, total = v.total, conf = conf.rank * 1e6 + conf.logged + conf.db,
-                   check = conf.changed * 1000 + conf.doubtful },
-          cells = { name, o.level or "?", o.mine, o.others, Money(v.money),
-                    Money(v.items) .. (v.unknown > 0 and (GREY .. " +?|r") or ""), v.gather and Money(v.gather) or "-",
-                    Money(v.total), conf.text, check },
-          open = function() OpenMob(id, o.name) end,
-        }
-      end
-    end
-    for id in pairs(ns:ObservedObjectIds()) do
-      local o = ns:ObservedObject(id)
-      local v = ns:ObjectValue(id)
-      if o and v then
-        local plain = ns:ObjectName(id, o.name)
-        local confText, rank = ObjectConfidence(o.opened)
-        rows[#rows + 1] = {
-          tip = plain, lines = { ("%s, opened %d times (%d by you)"):format(o.kind or "chest", o.opened, o.mine),
-                                 o.zone and ("Zone: " .. o.zone) or nil, "Values are per opening.", "Click for its loot table." },
-          sort = { name = plain, level = 0, mine = o.mine, others = o.others, money = v.money,
-                   items = v.items, gather = 0, total = v.total, conf = rank * 1e6 + o.opened, check = 0 },
-          cells = { ("|cff80c0ff[%s]|r %s"):format(o.kind or "chest", plain), "-", o.mine, o.others, Money(v.money),
-                    Money(v.items), "-", Money(v.total), confText, GREY .. "-|r" },
-          open = function() OpenObject(id) end,
-        }
-      end
-    end
-    return rows, #rows == 0 and "Nothing logged yet: kill and loot something." or nil
-  end,
-}
+-- Mob records ---------------------------------------------------------------------------------
+-- A mob as the lists use it: { id, name, minLevel, maxLevel, rank, boss, spawns, x, y, value,
+-- conf, pass }. Missing levels and rank come from QuestieDB; pass = the mob filter (Filter.lua).
+local function Fill(m)
+  m.boss = m.boss or ns:IsBoss(m.id) ~= nil
+  local info = ((m.minLevel or 0) == 0 and (m.maxLevel or 0) == 0 or m.rank == nil) and ns:NpcInfo(m.id)
+  if info then
+    if (m.minLevel or 0) == 0 and (m.maxLevel or 0) == 0 then m.minLevel, m.maxLevel = info.minLevel, info.maxLevel end
+    if m.rank == nil then m.rank = info.rank end
+  end
+  m.minLevel, m.maxLevel, m.rank, m.spawns = m.minLevel or 0, m.maxLevel or 0, m.rank or 0, m.spawns or 0
+  m.value, m.conf = ns:MobStats(m.id, m.name)
+  m.pass = ns:MobPasses(m)
+  return m
+end
 
--- Zones ---------------------------------------------------------------------------------------
 local function InstanceNames()
   local names = {}
   for _, inst in ipairs(ns.FDB and ns.FDB.instances or {}) do names[inst.name] = inst end
   return names
 end
 
--- Every mob of a zone (QuestieDB's, plus logged ones it doesn't place there), with its value
--- and confidence, and the zone's summary. Cached until the data changes.
-local zoneCache, zoneGen = {}, -1
+local function Gen() return ns.changeGen .. ":" .. ns.filterGen end
+
+-- Every mob of a zone or instance (QuestieDB's, plus logged ones it doesn't place there) and the
+-- zone's summary over the mobs that pass the filter. Cached until the data or the filter change.
+local zoneCache, zoneGen = {}, nil
 local function ZoneMobs(name, area)
-  if zoneGen ~= ns.changeGen then wipe(zoneCache) zoneGen = ns.changeGen end
+  if zoneGen ~= Gen() then wipe(zoneCache) zoneGen = Gen() end
   local key = name or area
   if zoneCache[key] then return zoneCache[key] end
   local idx = ns:ZoneIndex()
@@ -324,8 +295,8 @@ local function ZoneMobs(name, area)
   for _, s in ipairs(z and z.mobs or {}) do
     if not listed[s.id] then
       listed[s.id] = true
-      mobs[#mobs + 1] = { id = s.id, name = s.name, minLevel = s.minLevel, maxLevel = s.maxLevel, rank = s.rank,
-                          spawns = s.spawns, x = s.x, y = s.y }
+      mobs[#mobs + 1] = Fill({ id = s.id, name = s.name, minLevel = s.minLevel, maxLevel = s.maxLevel, rank = s.rank,
+                               spawns = s.spawns, x = s.x, y = s.y })
     end
   end
   local zoneName = name or (z and z.name)
@@ -333,27 +304,32 @@ local function ZoneMobs(name, area)
     local o = ns:Observed(id)
     if o and o.zone == zoneName and not listed[id] then
       listed[id] = true
-      mobs[#mobs + 1] = { id = id, name = ns:MobName(id, o.name), minLevel = o.level or 0, maxLevel = o.level or 0,
-                          rank = 0, spawns = 0 }
+      mobs[#mobs + 1] = Fill({ id = id, name = ns:MobName(id, o.name), minLevel = o.level or 0, maxLevel = o.level or 0 })
     end
   end
-  local summary = { mobs = mobs, withData = 0, logged = 0, best = nil, sum = 0, high = 0, medium = 0, low = 0, changed = 0 }
-  -- Levels: normal (not elite or rare) mobs with a known level and 3+ spawn points there (fewer:
-  -- rares, NPCs at the zone's edge; used only when a zone has nothing else), weighted by spawn
-  -- points, so a zone's guards, elites and stray high-level mobs don't stretch it. Average level,
-  -- and the advised range: from the 15th percentile of their lowest levels to the 85th of their
-  -- highest (checked against zone guides: Ashenvale 20-30, The Barrens 12-26).
-  -- Level-1 mobs are critters (deer, rabbits...) outside starting zones: left out where the zone
-  -- has mobs of level 5 or more.
-  local levels, weight, highest = {}, 0, 0
+  local summary = { mobs = mobs, passing = 0, withData = 0, logged = 0, best = nil, sum = 0, high = 0, medium = 0,
+                    low = 0, changed = 0, names = {} }
+  -- Levels: of the mobs that pass, the normal ones (all of them when none is normal) with a known
+  -- level and 3+ spawn points there (fewer: rares, NPCs at the zone's edge; used only when a zone
+  -- has nothing else), weighted by spawn points, so guards, elites and stray high-level mobs don't
+  -- stretch it. Average level, and the advised range: from the 15th percentile of their lowest
+  -- levels to the 85th of their highest (checked against zone guides: Ashenvale 20-30, The
+  -- Barrens 12-26). Level-1 mobs are critters outside starting zones: left out where the zone has
+  -- mobs of level 5 or more.
+  local anyNormal, highest = false, 0
   for _, m in ipairs(mobs) do
-    if m.rank == 0 then highest = math.max(highest, m.maxLevel, m.minLevel) end
+    if m.pass and m.rank == 0 then
+      anyNormal = true
+      highest = math.max(highest, m.maxLevel, m.minLevel)
+    end
   end
+  local levels, weight = {}, 0
   for _, minSpawns in ipairs({ 3, 0 }) do
     for _, m in ipairs(mobs) do
       local lo = m.minLevel > 0 and m.minLevel or m.maxLevel
       local hi = m.maxLevel > 0 and m.maxLevel or m.minLevel
-      if m.rank == 0 and lo > 0 and m.spawns >= minSpawns and not (hi <= 1 and highest >= 5) then
+      if m.pass and (m.rank == 0 or not anyNormal) and lo > 0 and m.spawns >= minSpawns
+          and not (hi <= 1 and highest >= 5) then
         local w = math.max(m.spawns, 1)
         levels[#levels + 1] = { lo = lo, hi = hi, w = w }
         weight = weight + w
@@ -365,27 +341,29 @@ local function ZoneMobs(name, area)
     local sum = 0
     for _, l in ipairs(levels) do sum = sum + (l.lo + l.hi) / 2 * l.w end
     summary.avgLevel = sum / weight
-    local function Percentile(key, q)
-      table.sort(levels, function(a, b) return a[key] < b[key] end)
+    local function Percentile(k, q)
+      table.sort(levels, function(a, b) return a[k] < b[k] end)
       local acc = 0
       for _, l in ipairs(levels) do
         acc = acc + l.w
-        if acc >= q * weight then return l[key] end
+        if acc >= q * weight then return l[k] end
       end
-      return levels[#levels][key]
+      return levels[#levels][k]
     end
     summary.minLevel, summary.maxLevel = Percentile("lo", 0.15), Percentile("hi", 0.85)
   end
   for _, m in ipairs(mobs) do
-    m.value = ns:MobValue(m.id, m.name)
-    m.conf = ns:Confidence(m.id, m.name)
-    if m.value then
-      summary.withData = summary.withData + 1
-      summary.sum = summary.sum + m.value.total
-      if not summary.best or m.value.total > summary.best.value.total then summary.best = m end
+    if m.pass then
+      summary.passing = summary.passing + 1
+      summary.names[#summary.names + 1] = m.name:lower()
+      if m.value then
+        summary.withData = summary.withData + 1
+        summary.sum = summary.sum + m.value.total
+        if not summary.best or m.value.total > summary.best.value.total then summary.best = m end
+      end
+      summary.logged = summary.logged + m.conf.logged
+      if summary[m.conf.level] then summary[m.conf.level] = summary[m.conf.level] + 1 end
     end
-    summary.logged = summary.logged + m.conf.logged
-    if summary[m.conf.level] then summary[m.conf.level] = summary[m.conf.level] + 1 end
   end
   zoneCache[key] = summary
   return summary
@@ -402,13 +380,156 @@ end
 
 local function LevelText(lo, hi)
   if not lo or lo == 0 then return "?" end
-  return (lo == hi or not hi) and tostring(lo) or (lo .. "-" .. hi)
+  return (lo == hi or not hi or hi == 0) and tostring(lo) or (lo .. "-" .. hi)
 end
 
 local function OpenZone(name, area)
   Open({ view = "zone", name = name, area = area, title = name })
 end
 
+local function ConfSort(conf) return conf.rank * 1e6 + conf.logged + conf.db end
+
+-- A mob row: name, level, type, then the columns a view picks with `extra`.
+local function MobRow(m, zone)
+  local v, conf = m.value, m.conf
+  local lines = {
+    zone and ("Zone: " .. zone) or nil,
+    m.spawns > 0 and ("%d spawn points, centred around %.0f, %.0f"):format(m.spawns, m.x or 0, m.y or 0) or nil,
+    v and ("Per kill: %s money + %s items%s = %s"):format(Money(v.money), Money(v.items),
+      v.gather and (" (+ " .. Money(v.gather) .. " per skinning/gathering)") or "", Money(v.total)) or "No drop data yet.",
+    v and not v.money and "Money: no data yet." or nil,
+    CONF_HELP, "Click for its loot table.",
+  }
+  return {
+    tip = m.name, lines = lines, search = { m.name:lower(), zone and zone:lower() or nil },
+    sort = { name = m.name, level = m.minLevel > 0 and m.minLevel or 999, kind = ns:MobKind(m), spawns = m.spawns,
+             where = m.x or 999, zone = zone or "", logged = conf.logged, db = conf.db, money = v and v.money or -1,
+             items = v and v.items or -1, total = v and v.total or -1, conf = ConfSort(conf) },
+    cells = { name = m.name, level = LevelText(m.minLevel, m.maxLevel), kind = ns:KindText(m),
+              spawns = m.spawns > 0 and m.spawns or "-", where = m.x and ("%.0f, %.0f"):format(m.x, m.y) or "-",
+              zone = zone or "-", logged = conf.logged, db = conf.db > 0 and conf.db or "-",
+              money = v and Money(v.money) or "?", items = v and Money(v.items) or "?", total = v and Money(v.total) or "?",
+              conf = conf.text },
+    open = function() OpenMob(m.id, m.name) end,
+  }
+end
+
+-- Cells by column key (rows built by MobRow keep theirs in a map).
+local function CellsFor(row, columns)
+  if row.cells[1] ~= nil or not row.cells.name then return row end
+  local map = row.cells
+  row.cells = {}
+  for i, c in ipairs(columns) do row.cells[i] = map[c[3]] end
+  return row
+end
+
+-- Mobs: every mob in the game -------------------------------------------------------------------
+local allCache, allGen
+local function AllMobs()
+  if allGen == Gen() and allCache then return allCache end
+  local best = {} -- [id] = { m, zone }
+  local function Take(m, zone)
+    local b = best[m.id]
+    if not b or m.spawns > b.m.spawns then best[m.id] = { m = m, zone = zone } end
+  end
+  local idx = ns:ZoneIndex()
+  local done = {}
+  for area, z in pairs(idx and idx.zones or {}) do
+    if not done[z.name] then
+      done[z.name] = true
+      for _, m in ipairs(ZoneMobs(z.name, area).mobs) do Take(m, z.name) end
+    end
+  end
+  for id in pairs(ns:ObservedIds()) do
+    local o = ns:Observed(id)
+    if o and not best[id] then
+      Take(Fill({ id = id, name = ns:MobName(id, o.name), minLevel = o.level or 0, maxLevel = o.level or 0 }), o.zone)
+    end
+  end
+  for _, inst in ipairs(ns.FDB and ns.FDB.instances or {}) do
+    for _, b in ipairs(inst.bosses) do
+      local id = tonumber(b.npc)
+      if id and not best[id] then Take(Fill({ id = id, name = b.name, boss = true }), inst.name) end
+    end
+  end
+  allCache, allGen = best, Gen()
+  return best
+end
+
+VIEWS.mobs = {
+  columns = {
+    { "Mob", 160, "name" }, { "Level", 50, "level" }, { "Type", 64, "kind" }, { "Zone", 120, "zone" },
+    { "Logged", 50, "logged" }, { "Money", 66, "money" }, { "Items", 66, "items" }, { "Per kill", 72, "total" },
+    { "Confidence", 100, "conf" },
+  },
+  sort = { "total", true },
+  rows = function()
+    local idx = ns:ZoneIndex(function() ns:Changed(false) end)
+    if not idx and ns:QuestieAvailable() then return {}, "Reading QuestieDB's spawns..." end
+    local rows = {}
+    for _, b in pairs(AllMobs()) do
+      if b.m.pass then rows[#rows + 1] = CellsFor(MobRow(b.m, b.zone), VIEWS.mobs.columns) end
+    end
+    return rows, ("%d mobs%s. Each in the zone where it has the most spawn points."):format(#rows,
+      ns:FilterActive() and " pass the filter" or "")
+  end,
+}
+
+-- My log: what you and the shared logs looted -------------------------------------------------------
+VIEWS.logged = {
+  columns = {
+    { "Mob", 170, "name" }, { "Lvl", 34, "level" }, { "You", 44, "mine" }, { "Others", 50, "others" },
+    { "Money", 70, "money" }, { "Items", 70, "items" }, { "Gather", 64, "gather" }, { "Per kill", 76, "total" },
+    { "Confidence", 90, "conf" }, { "Check", 80, "check" },
+  },
+  sort = { "total", true },
+  rows = function()
+    local rows = {}
+    for id in pairs(ns:ObservedIds()) do
+      local o = ns:Observed(id)
+      local m = o and Fill({ id = id, name = ns:MobName(id, o.name), minLevel = o.level or 0, maxLevel = o.level or 0 })
+      local v, conf = m and m.value, m and m.conf
+      if v and m.pass then
+        local check = conf.changed > 0 and ("|cffff4040%d changed|r"):format(conf.changed)
+          or conf.doubtful > 0 and ("|cffffa040%d doubtful|r"):format(conf.doubtful) or (GREY .. "-|r")
+        rows[#rows + 1] = {
+          tip = m.name, search = { m.name:lower(), o.zone and o.zone:lower() or nil },
+          lines = { ("%d corpses looted (%d by you, %d by %d other%s), %d gathered"):format(o.looted, o.mine, o.others,
+                      o.contributors, o.contributors == 1 and "" or "s", o.gathered),
+                    o.zone and ("Zone: " .. o.zone) or nil, CONF_HELP, "Click for its loot table." },
+          sort = { name = m.name, level = o.level or 0, mine = o.mine, others = o.others, money = v.money or 0,
+                   items = v.items, gather = v.gather or 0, total = v.total, conf = ConfSort(conf),
+                   check = conf.changed * 1000 + conf.doubtful },
+          cells = { m.name, o.level or "?", o.mine, o.others, Money(v.money),
+                    Money(v.items) .. (v.unknown > 0 and (GREY .. " +?|r") or ""), v.gather and Money(v.gather) or "-",
+                    Money(v.total), conf.text, check },
+          open = function() OpenMob(id, o.name) end,
+        }
+      end
+    end
+    for id in pairs(ns:ObservedObjectIds()) do
+      local o = ns:ObservedObject(id)
+      local v = ns:ObjectValue(id)
+      if o and v then
+        local plain = ns:ObjectName(id, o.name)
+        local confText, rank = ObjectConfidence(o.opened)
+        rows[#rows + 1] = {
+          tip = plain, search = { plain:lower(), o.zone and o.zone:lower() or nil },
+          lines = { ("%s, opened %d times (%d by you)"):format(o.kind or "chest", o.opened, o.mine),
+                    o.zone and ("Zone: " .. o.zone) or nil, "Values are per opening.", "Click for its loot table." },
+          sort = { name = plain, level = 0, mine = o.mine, others = o.others, money = v.money,
+                   items = v.items, gather = 0, total = v.total, conf = rank * 1e6 + o.opened, check = 0 },
+          cells = { ("|cff80c0ff[%s]|r %s"):format(o.kind or "chest", plain), "-", o.mine, o.others, Money(v.money),
+                    Money(v.items), "-", Money(v.total), confText, GREY .. "-|r" },
+          open = function() OpenObject(id) end,
+        }
+      end
+    end
+    return rows, #rows == 0 and "Nothing logged yet: kill and loot something." or nil
+  end,
+}
+
+-- Zones ---------------------------------------------------------------------------------------
 VIEWS.zones = {
   columns = {
     { "Zone", 160, "name" }, { "Avg lvl", 50, "avgLevel" }, { "Advised", 60, "level" }, { "Mobs", 44, "mobs" },
@@ -420,7 +541,7 @@ VIEWS.zones = {
     return { { "Current zone", function() OpenZone(GetRealZoneText()) end } }
   end,
   rows = function()
-    local idx = ns:ZoneIndex(function() ns:Changed() end)
+    local idx = ns:ZoneIndex(function() ns:Changed(false) end)
     if not idx and ns:QuestieAvailable() then return {}, "Reading QuestieDB's spawns..." end
     local instances = InstanceNames()
     local zones = {}
@@ -431,71 +552,55 @@ VIEWS.zones = {
       local o = ns:Observed(id)
       if o and o.zone and not instances[o.zone] and zones[o.zone] == nil then zones[o.zone] = false end
     end
+    local filtered = ns:FilterActive()
     local rows = {}
     for name, area in pairs(zones) do
       local s = ZoneMobs(name, area or nil)
-      local avg = s.withData > 0 and s.sum / s.withData or nil
-      rows[#rows + 1] = {
-        tip = name,
-        lines = { ("%d hostile mobs%s, %d with drop data, %d corpses logged"):format(#s.mobs,
-                    area and " (QuestieDB)" or "", s.withData, s.logged),
-                  s.avgLevel and ("Average mob level %.1f; advised %s (the middle 70%% of normal mobs, by spawn points)"):format(
-                    s.avgLevel, LevelText(s.minLevel, s.maxLevel)) or nil,
-                  s.best and ("Best: %s, %s per kill"):format(s.best.name, Money(s.best.value.total)) or nil,
-                  CONF_HELP, "Click for its mobs." },
-        sort = { name = name, avgLevel = s.avgLevel or 999, level = s.minLevel or 999, mobs = #s.mobs,
-                 withData = s.withData, logged = s.logged,
-                 best = s.best and s.best.value.total or -1, avg = avg or -1,
-                 conf = s.high * 1e4 + s.medium * 100 + s.low },
-        cells = { name, s.avgLevel and ("%.1f"):format(s.avgLevel) or "?", LevelText(s.minLevel, s.maxLevel), #s.mobs,
-                  s.withData, s.logged,
-                  s.best and Money(s.best.value.total) or "-", avg and Money(avg) or "-", ConfCounts(s) },
-        open = function() OpenZone(name, area or nil) end,
-      }
+      if s.passing > 0 or not filtered then
+        local avg = s.withData > 0 and s.sum / s.withData or nil
+        local search = { name:lower() }
+        for _, n in ipairs(s.names) do search[#search + 1] = n end
+        rows[#rows + 1] = {
+          tip = name, search = search,
+          lines = { ("%d hostile mobs%s%s, %d with drop data, %d corpses logged"):format(#s.mobs,
+                      area and " (QuestieDB)" or "", filtered and (", " .. s.passing .. " pass the filter") or "",
+                      s.withData, s.logged),
+                    s.avgLevel and ("Average mob level %.1f; advised %s (the middle 70%% of normal mobs, by spawn points)"):format(
+                      s.avgLevel, LevelText(s.minLevel, s.maxLevel)) or nil,
+                    s.best and ("Best: %s, %s per kill"):format(s.best.name, Money(s.best.value.total)) or nil,
+                    CONF_HELP, "Click for its mobs." },
+          sort = { name = name, avgLevel = s.avgLevel or 999, level = s.minLevel or 999, mobs = s.passing,
+                   withData = s.withData, logged = s.logged, best = s.best and s.best.value.total or -1, avg = avg or -1,
+                   conf = s.high * 1e4 + s.medium * 100 + s.low },
+          cells = { name, s.avgLevel and ("%.1f"):format(s.avgLevel) or "?", LevelText(s.minLevel, s.maxLevel), s.passing,
+                    s.withData, s.logged, s.best and Money(s.best.value.total) or "-", avg and Money(avg) or "-",
+                    ConfCounts(s) },
+          open = function() OpenZone(name, area or nil) end,
+        }
+      end
     end
-    return rows, not ns:QuestieAvailable() and "QuestieDB isn't loaded: only zones with logged loot are listed." or nil
+    return rows, not ns:QuestieAvailable() and "QuestieDB isn't loaded: only zones with logged loot are listed."
+      or (filtered and "Only mobs that pass the filter are counted. Search finds zones by name or by a mob in them." or
+        "Search finds zones by name or by a mob in them.")
   end,
 }
 
--- A mob row for a zone or instance page.
-local function MobRow(m)
-  local v, conf = m.value, m.conf
-  local name = (m.rank > 0 and "|cffff8040" or "") .. m.name .. (m.rank > 0 and "|r" or "")
-  local lines = {
-    m.spawns > 0 and ("%d spawn points, centred around %.0f, %.0f"):format(m.spawns, m.x, m.y)
-      or nil,
-    m.rank > 0 and "|cffff8040Elite, rare or boss|r" or nil,
-    v and ("Per kill: %s money + %s items%s = %s"):format(Money(v.money), Money(v.items),
-      v.gather and (" (+ " .. Money(v.gather) .. " per skinning/gathering)") or "", Money(v.total)) or "No drop data yet.",
-    v and not v.money and "Money: no data yet." or nil,
-    CONF_HELP, "Click for its loot table.",
-  }
-  return {
-    tip = m.name, lines = lines,
-    sort = { name = m.name, level = m.minLevel, spawns = m.spawns, where = m.x or 999, logged = conf.logged, db = conf.db,
-             money = v and v.money or -1, items = v and v.items or -1, total = v and v.total or -1,
-             conf = conf.rank * 1e6 + conf.logged + conf.db },
-    cells = { name, LevelText(m.minLevel, m.maxLevel), m.spawns > 0 and m.spawns or "-",
-              m.x and ("%.0f, %.0f"):format(m.x, m.y) or "-", conf.logged,
-              v and Money(v.money) or "?", v and Money(v.items) or "?", v and Money(v.total) or "?", conf.text },
-    open = function() OpenMob(m.id, m.name) end,
-  }
-end
-
 VIEWS.zone = {
   columns = {
-    { "Mob", 170, "name" }, { "Level", 54, "level" }, { "Spawns", 50, "spawns" }, { "Where", 64, "where" },
-    { "Logged", 54, "logged" }, { "Money", 70, "money" }, { "Items", 70, "items" }, { "Per kill", 76, "total" },
-    { "Confidence", 120, "conf" },
+    { "Mob", 160, "name" }, { "Level", 50, "level" }, { "Type", 64, "kind" }, { "Spawns", 46, "spawns" },
+    { "Where", 56, "where" }, { "Logged", 50, "logged" }, { "Money", 66, "money" }, { "Items", 66, "items" },
+    { "Per kill", 72, "total" }, { "Confidence", 110, "conf" },
   },
   sort = { "total", true },
   tools = function() return { { "Back", Back } } end,
   rows = function(page)
-    local idx = ns:ZoneIndex(function() ns:Changed() end)
+    local idx = ns:ZoneIndex(function() ns:Changed(false) end)
     if not idx and ns:QuestieAvailable() then return {}, "Reading QuestieDB's spawns..." end
     local s = ZoneMobs(page.name, page.area)
     local rows = {}
-    for _, m in ipairs(s.mobs) do rows[#rows + 1] = MobRow(m) end
+    for _, m in ipairs(s.mobs) do
+      if m.pass then rows[#rows + 1] = CellsFor(MobRow(m), VIEWS.zone.columns) end
+    end
     for id in pairs(ns:ObservedObjectIds()) do
       local o = ns:ObservedObject(id)
       local v = ns:ObjectValue(id)
@@ -503,12 +608,12 @@ VIEWS.zone = {
         local name = ns:ObjectName(id, o.name)
         local confText, rank = ObjectConfidence(o.opened)
         rows[#rows + 1] = {
-          tip = name, lines = { ("%s, opened %d times; values per opening"):format(o.kind or "chest", o.opened),
-                                "Click for its loot table." },
-          sort = { name = name, level = 0, spawns = 0, where = 999, logged = o.opened, money = v.money, items = v.items,
-                   total = v.total, conf = rank * 1e6 + o.opened },
-          cells = { ("|cff80c0ff[%s]|r %s"):format(o.kind or "chest", name), "-", "-", "-", o.opened, Money(v.money),
-                    Money(v.items), Money(v.total), confText },
+          tip = name, search = { name:lower() },
+          lines = { ("%s, opened %d times; values per opening"):format(o.kind or "chest", o.opened), "Click for its loot table." },
+          sort = { name = name, level = 0, kind = o.kind or "chest", spawns = 0, where = 999, logged = o.opened,
+                   money = v.money, items = v.items, total = v.total, conf = rank * 1e6 + o.opened },
+          cells = { ("|cff80c0ff[%s]|r %s"):format(o.kind or "chest", name), "-", o.kind or "chest", "-", "-", o.opened,
+                    Money(v.money), Money(v.items), Money(v.total), confText },
           open = function() OpenObject(id) end,
         }
       end
@@ -519,19 +624,40 @@ VIEWS.zone = {
       local lines = {}
       for item, q in pairs(f.items) do lines[#lines + 1] = ("%s x%d (%.2f per catch)"):format(ItemName(item), q, q / f.casts) end
       rows[#rows + 1] = {
-        tip = "Fishing", lines = lines,
-        sort = { name = "Fishing", level = 0, spawns = 0, where = 999, logged = f.casts, money = 0, items = value / f.casts,
-                 total = value / f.casts, conf = 0 },
-        cells = { "|cff80c0ff[fishing]|r Fishing", "-", "-", "-", f.casts, "-", Money(value / f.casts),
+        tip = "Fishing", lines = lines, search = { "fishing" },
+        sort = { name = "Fishing", level = 0, kind = "fishing", spawns = 0, where = 999, logged = f.casts, money = 0,
+                 items = value / f.casts, total = value / f.casts, conf = 0 },
+        cells = { "|cff80c0ff[fishing]|r Fishing", "-", "fishing", "-", "-", f.casts, "-", Money(value / f.casts),
                   Money(value / f.casts), GREY .. "your catches|r" },
       }
     end
-    return rows, ("%s: %d mobs, %d with drop data, %d corpses logged. Per kill (per opening or catch for the rest)."):format(
-      page.name or "?", #s.mobs, s.withData, s.logged)
+    return rows, ("%s: %d of %d mobs pass the filter, %d with drop data, %d corpses logged. Per kill (per opening or catch for the rest)."):format(
+      page.name or "?", s.passing, #s.mobs, s.withData, s.logged)
   end,
 }
 
 -- Dungeons ------------------------------------------------------------------------------------
+-- An instance's bosses (filled, boss = true) and its other mobs (QuestieDB and logged).
+local function InstanceMobs(inst)
+  local bosses, others, listed = {}, {}, {}
+  for i, b in ipairs(inst.bosses) do
+    local id = tonumber(b.npc)
+    if id then
+      listed[id] = true
+      local m = Fill({ id = id, name = b.name, boss = true })
+      m.order, m.def = i, b
+      bosses[#bosses + 1] = m
+    end
+  end
+  for _, m in ipairs(ZoneMobs(inst.name).mobs) do
+    if not listed[m.id] then
+      listed[m.id] = true
+      others[#others + 1] = m
+    end
+  end
+  return bosses, others
+end
+
 VIEWS.dungeons = {
   columns = {
     { "Instance", 180, "name" }, { "Kind", 60, "kind" }, { "Levels", 60, "level" }, { "Bosses", 54, "bosses" },
@@ -541,34 +667,51 @@ VIEWS.dungeons = {
   sort = { "clear", true },
   rows = function()
     if not ns.FDB then return {}, "ForeverData.lua isn't loaded: run tools/import_foreverdb.py." end
+    ns:ZoneIndex(function() ns:Changed(false) end)
+    local filtered = ns:FilterActive()
     local rows = {}
     for index, inst in ipairs(ns.FDB.instances) do
+      local bosses, others = InstanceMobs(inst)
       local clear, measured, n, lines = 0, 0, 0, {}
       local counts = { high = 0, medium = 0, low = 0, changed = 0 }
-      for i, boss in ipairs(inst.bosses) do
-        local value, entries, share, changed = ns:BossValue(boss)
-        clear, measured, n = clear + value, measured + share, n + 1
-        local conf = ns:Confidence(tonumber(boss.npc), boss.name)
-        if counts[conf.level] then counts[conf.level] = counts[conf.level] + 1 end
-        local top = {}
-        for k = 1, math.min(3, #entries) do
-          local e = entries[k]
-          top[k] = ("%s %.1f%%"):format(ItemName(e.item), (e.rate or 0) * 100)
+      local search = { inst.name:lower() }
+      for _, m in ipairs(bosses) do
+        if m.pass then
+          local value, entries, share, changed = ns:BossValue(m.def)
+          clear, measured, n = clear + value, measured + share, n + 1
+          if counts[m.conf.level] then counts[m.conf.level] = counts[m.conf.level] + 1 end
+          search[#search + 1] = m.name:lower()
+          local top = {}
+          for k = 1, math.min(3, #entries) do
+            local e = entries[k]
+            top[k] = ("%s %.1f%%"):format(ItemName(e.item), (e.rate or 0) * 100)
+          end
+          lines[#lines + 1] = ("%d. %s: %s%s%s"):format(m.order, m.name, Money(value),
+            #top > 0 and ("  " .. GREY .. "(" .. table.concat(top, ", ") .. ")|r") or "",
+            changed > 0 and (" |cffff4040%d changed?|r"):format(changed) or "")
         end
-        lines[#lines + 1] = ("%d. %s: %s%s%s"):format(i, boss.name, Money(value),
-          #top > 0 and ("  " .. GREY .. "(" .. table.concat(top, ", ") .. ")|r") or "",
-          changed > 0 and (" |cffff4040%d changed?|r"):format(changed) or "")
       end
-      local lo = tonumber((inst.lv or ""):match("^(%d+)")) or 0
-      lines[#lines + 1] = "Solo clear, you loot everything. Trash not included. Click for its bosses and mobs."
-      rows[#rows + 1] = {
-        tip = inst.name, lines = lines,
-        sort = { name = inst.name, kind = inst.kind, level = lo, bosses = n, clear = clear, boss = n > 0 and clear / n or 0,
-                 measured = n > 0 and measured / n or 0, conf = counts.high * 1e4 + counts.medium * 100 + counts.low },
-        cells = { inst.name, inst.kind, inst.lv or "?", n, Money(clear), Money(n > 0 and clear / n or 0),
-                  ("%d%%"):format(n > 0 and measured / n * 100 + 0.5 or 0), ConfCounts(counts) },
-        open = function() Open({ view = "dungeon", index = index, title = inst.name }) end,
-      }
+      local otherPass = 0
+      for _, m in ipairs(others) do
+        if m.pass then
+          otherPass = otherPass + 1
+          search[#search + 1] = m.name:lower()
+        end
+      end
+      if not filtered or n + otherPass > 0 then
+        local lo = tonumber((inst.lv or ""):match("^(%d+)")) or 0
+        lines[#lines + 1] = ("Solo clear of the %d bosses that pass the filter, you loot everything. %d other mobs. "
+          .. "Click for its bosses and mobs."):format(n, otherPass)
+        rows[#rows + 1] = {
+          tip = inst.name, lines = lines, search = search,
+          sort = { name = inst.name, kind = inst.kind, level = lo, bosses = n, clear = clear, boss = n > 0 and clear / n or 0,
+                   measured = n > 0 and measured / n or 0, conf = counts.high * 1e4 + counts.medium * 100 + counts.low },
+          cells = { inst.name, inst.kind, inst.lv or "?", n == #bosses and n or (n .. "/" .. #bosses), Money(clear),
+                    Money(n > 0 and clear / n or 0), ("%d%%"):format(n > 0 and measured / n * 100 + 0.5 or 0),
+                    ConfCounts(counts) },
+          open = function() Open({ view = "dungeon", index = index, title = inst.name }) end,
+        }
+      end
     end
     local region, ruleset, side = ns:MarketKey()
     return rows, ("Boss loot: ForeverDB (%s). Market: %s %s|%s (%s). Data from ForeverDB.net"):format(
@@ -578,47 +721,30 @@ VIEWS.dungeons = {
 
 VIEWS.dungeon = {
   columns = {
-    { "Mob", 180, "name" }, { "Role", 60, "role" }, { "Level", 54, "level" }, { "Logged", 54, "logged" },
-    { "DB kills", 60, "db" }, { "Money", 70, "money" }, { "Items", 76, "items" }, { "Per kill", 80, "total" },
-    { "Confidence", 110, "conf" },
+    { "Mob", 170, "name" }, { "Role", 54, "role" }, { "Level", 50, "level" }, { "Type", 64, "kind" },
+    { "Logged", 50, "logged" }, { "DB kills", 56, "db" }, { "Money", 66, "money" }, { "Items", 70, "items" },
+    { "Per kill", 72, "total" }, { "Confidence", 100, "conf" },
   },
   sort = { "role", false },
   tools = function() return { { "Back", Back } } end,
   rows = function(page)
     local inst = ns.FDB and ns.FDB.instances[page.index]
     if not inst then return {}, "?" end
-    local rows, listed = {}, {}
+    local bosses, others = InstanceMobs(inst)
+    local rows, shown = {}, 0
     local function Add(m, role, order)
-      listed[m.id] = true
-      m.value = ns:MobValue(m.id, m.name)
-      m.conf = ns:Confidence(m.id, m.name)
+      if not m.pass then return end
       local row = MobRow(m)
-      local c = row.cells
-      row.cells = { c[1], role, c[2], m.conf.logged, m.conf.db > 0 and m.conf.db or "-", c[6], c[7], c[8], c[9] }
-      row.sort.role = order
-      rows[#rows + 1] = row
+      row.cells.role, row.sort.role = role, order
+      rows[#rows + 1] = CellsFor(row, VIEWS.dungeon.columns)
+      shown = shown + 1
     end
-    for i, boss in ipairs(inst.bosses) do
-      Add({ id = tonumber(boss.npc), name = boss.name, minLevel = 0, maxLevel = 0, rank = 1, spawns = 0 }, "boss " .. i, i)
-    end
-    local z = ns:ZoneByName(inst.name)
-    for _, s in ipairs(z and z.mobs or {}) do
-      if not listed[s.id] then
-        Add({ id = s.id, name = s.name, minLevel = s.minLevel, maxLevel = s.maxLevel, rank = s.rank, spawns = s.spawns,
-              x = s.x, y = s.y }, s.rank > 0 and "elite" or "mob", 100 + s.minLevel)
-      end
-    end
-    for id in pairs(ns:ObservedIds()) do
-      local o = ns:Observed(id)
-      if o and o.zone == inst.name and not listed[id] then
-        Add({ id = id, name = ns:MobName(id, o.name), minLevel = o.level or 0, maxLevel = o.level or 0, rank = 0, spawns = 0 },
-          "logged", 300)
-      end
-    end
+    for _, m in ipairs(bosses) do Add(m, "boss " .. m.order, m.order) end
+    for _, m in ipairs(others) do Add(m, m.spawns > 0 and "mob" or "logged", m.spawns > 0 and 100 + m.minLevel or 300) end
     local trash = 0
     for _ in (inst.trash or ""):gmatch("[^;]+") do trash = trash + 1 end
-    return rows, ("%s: %d bosses, %d other mobs. ForeverDB also lists %d trash drops not tied to a mob."):format(
-      inst.name, #inst.bosses, #rows - #inst.bosses, trash)
+    return rows, ("%s: %d of %d mobs pass the filter. ForeverDB also lists %d trash drops not tied to a mob."):format(
+      inst.name, shown, #bosses + #others, trash)
   end,
 }
 
@@ -746,7 +872,7 @@ end
 -- Table -----------------------------------------------------------------------------------
 local function BuildList(parent)
   local t = CreateFrame("Frame", nil, parent)
-  t:SetPoint("TOPLEFT", 12, -74)
+  t:SetPoint("TOPLEFT", 12, -82)
   t:SetPoint("BOTTOMRIGHT", -12, 30)
   t.heads, t.rows, t.data, t.offset = {}, {}, {}, 0
   for i = 1, 10 do
@@ -859,8 +985,24 @@ function ns:Refresh(scrollOnly)
     SetTools(view.tools and view.tools(page))
     local titles = { TAB_TITLE[state.tab] }
     for _, p in ipairs(Stack()) do titles[#titles + 1] = p.title or "?" end
-    crumb:SetText(table.concat(titles, GREY .. "  >  |r"))
+    local filter = FILTERED[key] and ns:FilterText()
+    crumb:SetText(table.concat(titles, GREY .. "  >  |r") .. (filter and ("   |cffffd040Filter: %s|r"):format(filter) or ""))
     local rows, text = view.rows(page)
+    local query = (state.search[key] or ""):lower()
+    if searchBox and not searchBox:HasFocus() and searchBox:GetText() ~= (state.search[key] or "") then
+      searchBox:SetText(state.search[key] or "")
+    end
+    if query ~= "" then
+      local kept = {}
+      for _, row in ipairs(rows) do
+        local hay = row.search or { Plain(row.sort.name):lower() }
+        for i = 1, table.maxn(hay) do
+          if hay[i] and hay[i]:find(query, 1, true) then kept[#kept + 1] = row break end
+        end
+      end
+      rows = kept
+      text = ("%d rows match \"%s\". %s"):format(#rows, query, text or "")
+    end
     local sortKey, desc = state.sort[key][1], state.sort[key][2]
     table.sort(rows, function(a, b)
       local x, y = a.sort[sortKey], b.sort[sortKey]
@@ -890,7 +1032,7 @@ end
 
 local function Build()
   win = CreateFrame("Frame", "FarmScoutFrame", UIParent, "BackdropTemplate")
-  win:SetSize(780, 470)
+  win:SetSize(780, 478)
   win:SetPoint("CENTER")
   win:SetFrameStrata("HIGH")
   win:SetMovable(true)
@@ -909,9 +1051,10 @@ local function Build()
   close:SetPoint("TOPRIGHT", -2, -2)
   tabs = {}
   local prev
-  for _, t in ipairs({ { "session", "Session" }, { "mobs", "Mobs" }, { "zones", "Zones" }, { "dungeons", "Dungeons" } }) do
+  for _, t in ipairs({ { "session", "Session" }, { "mobs", "Mobs" }, { "logged", "My log" }, { "zones", "Zones" },
+                      { "dungeons", "Dungeons" } }) do
     local b = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
-    b:SetSize(90, 22)
+    b:SetSize(84, 22)
     if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", 12, -28) end
     b:SetText(t[2])
     b:SetScript("OnClick", function()
@@ -922,17 +1065,43 @@ local function Build()
     end)
     tabs[t[1]], prev = b, b
   end
+  local filterButton = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+  filterButton:SetSize(64, 22)
+  filterButton:SetPoint("LEFT", prev, "RIGHT", 10, 0)
+  filterButton:SetText("Filter")
+  filterButton:SetScript("OnClick", function() ns:ToggleFilterPanel(win) end)
+  searchBox = CreateFrame("EditBox", nil, win, "InputBoxTemplate")
+  searchBox:SetSize(150, 20)
+  searchBox:SetPoint("TOPRIGHT", -34, -29)
+  searchBox:SetAutoFocus(false)
+  searchBox:SetScript("OnTextChanged", function(self, userInput)
+    if not userInput then return end
+    state.search[ViewKey(Page())] = self:GetText()
+    list.offset = 0
+    ns:Refresh()
+  end)
+  searchBox:SetScript("OnEnterPressed", searchBox.ClearFocus)
+  searchBox:SetScript("OnEscapePressed", function(self)
+    self:SetText("")
+    state.search[ViewKey(Page())] = nil
+    self:ClearFocus()
+    ns:Refresh()
+  end)
+  local searchLabel = Text(win, "GameFontDisableSmall", "RIGHT")
+  searchLabel:SetPoint("RIGHT", searchBox, "LEFT", -8, 0)
+  searchLabel:SetText("Search")
   local right
   for i = 1, 4 do
     local b = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
     b:SetSize(80, 22)
-    if right then b:SetPoint("RIGHT", right, "LEFT", -4, 0) else b:SetPoint("TOPRIGHT", -30, -28) end
+    if right then b:SetPoint("RIGHT", right, "LEFT", -4, 0) else b:SetPoint("TOPRIGHT", -12, -54) end
     b:SetScript("OnClick", function(self) if self.fn then self.fn() end end)
     tools[i], right = b, b
   end
   crumb = Text(win, "GameFontNormal", "LEFT")
-  crumb:SetPoint("TOPLEFT", 14, -58)
-  crumb:SetPoint("RIGHT", -14, 0)
+  crumb:SetPoint("TOPLEFT", 14, -60)
+  crumb:SetPoint("RIGHT", -330, 0)
+  crumb:SetWordWrap(false)
   list = BuildList(win)
   info = Text(win, "GameFontDisableSmall", "LEFT")
   info:SetPoint("BOTTOMLEFT", 14, 12)

@@ -83,6 +83,40 @@ function ns:ZoneIndex(onDone)
   return nil
 end
 
+-- An NPC's level range and rank from QuestieDB: { minLevel, maxLevel, rank } (0 = unknown), or nil.
+local infoCache = {}
+function ns:NpcInfo(id)
+  local c = infoCache[id]
+  if c ~= nil then return c or nil end
+  local out = false
+  local Npc = self:QuestieAvailable() and DB().Npc
+  if Npc and id then
+    local ok, lo = pcall(Npc.minLevel, id)
+    local ok2, hi = pcall(Npc.maxLevel, id)
+    local ok3, rank = pcall(Npc.rank, id)
+    if ok and ok2 and (lo or hi) then
+      out = { minLevel = Level(lo), maxLevel = Level(hi), rank = ok3 and tonumber(rank) or 0 }
+    end
+  end
+  infoCache[id] = out
+  return out or nil
+end
+
+-- Dungeon and raid bosses (ForeverDB's instance lists): [npc] = instance name.
+local bosses
+function ns:IsBoss(id)
+  if not bosses then
+    bosses = {}
+    for _, inst in ipairs(ns.FDB and ns.FDB.instances or {}) do
+      for _, b in ipairs(inst.bosses) do
+        local npc = tonumber(b.npc)
+        if npc then bosses[npc] = inst.name end
+      end
+    end
+  end
+  return bosses[id]
+end
+
 -- The QuestieDB zone for a name the game shows (GetRealZoneText, a dungeon's name), or nil.
 function ns:ZoneByName(name)
   local idx = self:ZoneIndex()

@@ -79,7 +79,7 @@ function ns:SessionKill(npc, how)
   local k = s.killsBy[npc] or { guid = 0, xp = 0 }
   s.killsBy[npc] = k
   k[how] = (k[how] or 0) + 1
-  self:Changed()
+  self:Changed(false)
 end
 
 function ns:SessionLoot(kind, key, id, name, first, money, item, qty, zone)
@@ -119,7 +119,7 @@ function ns:SessionStart()
   table.insert(self.db.sessions, s)
   self.db.activeSession = #self.db.sessions
   ns.Print("Farming session started. /fs pause, /fs stop.")
-  self:Changed()
+  self:Changed(false)
 end
 
 -- Pause, or resume a paused session.
@@ -134,7 +134,7 @@ function ns:SessionPause()
     s.resumedAt = time()
     ns.Print("Session resumed.")
   end
-  self:Changed()
+  self:Changed(false)
 end
 
 function ns:SessionStop()
@@ -150,7 +150,7 @@ function ns:SessionStop()
   ns.Print(("Session over: %s, %d kills, %s money + %s items = %s%s."):format(ns.Duration(s.seconds),
     self:SessionKills(s), ns.Money(money), ns.Money(items), ns.Money(total),
     rate and (" (" .. ns.Money(rate) .. " per hour)") or ""))
-  self:Changed()
+  self:Changed(false)
 end
 
 function ns:SessionDelete(index)
@@ -159,7 +159,7 @@ function ns:SessionDelete(index)
   table.remove(list, index)
   local a = self.db.activeSession
   if a == index then self.db.activeSession = nil elseif a and a > index then self.db.activeSession = a - 1 end
-  self:Changed()
+  self:Changed(false)
 end
 
 -- Logging out (or reloading) pauses a running session; logging in resumes it.
