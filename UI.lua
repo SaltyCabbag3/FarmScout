@@ -7,7 +7,7 @@ local _, ns = ...
               -> a session: each source (mob, node, chest, fishing...) with what it gave,
                  or (Items) every item obtained.
     Mobs      every mob, node and chest in your log or the shared logs: per kill or opening.
-    Zones     every zone with hostile mobs (QuestieDB) or loot logged: level range, mobs, how
+    Zones     every zone with hostile mobs (QuestieDB) or loot logged: average mob level (the default sort), advised level range, mobs, how
               many have drop data, best and average value per kill, confidence.
               -> a zone: its mobs (camp size, where, value per kill, confidence), nodes,
                  chests and fishing logged there.
@@ -338,11 +338,47 @@ local function ZoneMobs(name, area)
     end
   end
   local summary = { mobs = mobs, withData = 0, logged = 0, best = nil, sum = 0, high = 0, medium = 0, low = 0, changed = 0 }
+  -- Levels: normal (not elite or rare) mobs with a known level and 3+ spawn points there (fewer:
+  -- rares, NPCs at the zone's edge; used only when a zone has nothing else), weighted by spawn
+  -- points, so a zone's guards, elites and stray high-level mobs don't stretch it. Average level,
+  -- and the advised range: from the 15th percentile of their lowest levels to the 85th of their
+  -- highest (checked against zone guides: Ashenvale 20-30, The Barrens 12-26).
+  -- Level-1 mobs are critters (deer, rabbits...) outside starting zones: left out where the zone
+  -- has mobs of level 5 or more.
+  local levels, weight, highest = {}, 0, 0
+  for _, m in ipairs(mobs) do
+    if m.rank == 0 then highest = math.max(highest, m.maxLevel, m.minLevel) end
+  end
+  for _, minSpawns in ipairs({ 3, 0 }) do
+    for _, m in ipairs(mobs) do
+      local lo = m.minLevel > 0 and m.minLevel or m.maxLevel
+      local hi = m.maxLevel > 0 and m.maxLevel or m.minLevel
+      if m.rank == 0 and lo > 0 and m.spawns >= minSpawns and not (hi <= 1 and highest >= 5) then
+        local w = math.max(m.spawns, 1)
+        levels[#levels + 1] = { lo = lo, hi = hi, w = w }
+        weight = weight + w
+      end
+    end
+    if weight > 0 then break end
+  end
+  if weight > 0 then
+    local sum = 0
+    for _, l in ipairs(levels) do sum = sum + (l.lo + l.hi) / 2 * l.w end
+    summary.avgLevel = sum / weight
+    local function Percentile(key, q)
+      table.sort(levels, function(a, b) return a[key] < b[key] end)
+      local acc = 0
+      for _, l in ipairs(levels) do
+        acc = acc + l.w
+        if acc >= q * weight then return l[key] end
+      end
+      return levels[#levels][key]
+    end
+    summary.minLevel, summary.maxLevel = Percentile("lo", 0.15), Percentile("hi", 0.85)
+  end
   for _, m in ipairs(mobs) do
     m.value = ns:MobValue(m.id, m.name)
     m.conf = ns:Confidence(m.id, m.name)
-    if m.minLevel > 0 then summary.minLevel = math.min(summary.minLevel or 999, m.minLevel) end
-    if m.maxLevel > 0 then summary.maxLevel = math.max(summary.maxLevel or 0, m.maxLevel) end
     if m.value then
       summary.withData = summary.withData + 1
       summary.sum = summary.sum + m.value.total
@@ -375,11 +411,11 @@ end
 
 VIEWS.zones = {
   columns = {
-    { "Zone", 170, "name" }, { "Levels", 60, "level" }, { "Mobs", 50, "mobs" }, { "With data", 70, "withData" },
-    { "Logged", 60, "logged" }, { "Best per kill", 90, "best" }, { "Avg per kill", 90, "avg" },
-    { "Confidence", 150, "conf" },
+    { "Zone", 160, "name" }, { "Avg lvl", 50, "avgLevel" }, { "Advised", 60, "level" }, { "Mobs", 44, "mobs" },
+    { "With data", 64, "withData" }, { "Logged", 54, "logged" }, { "Best per kill", 86, "best" },
+    { "Avg per kill", 86, "avg" }, { "Confidence", 130, "conf" },
   },
-  sort = { "best", true },
+  sort = { "avgLevel", false },
   tools = function()
     return { { "Current zone", function() OpenZone(GetRealZoneText()) end } }
   end,
@@ -403,12 +439,16 @@ VIEWS.zones = {
         tip = name,
         lines = { ("%d hostile mobs%s, %d with drop data, %d corpses logged"):format(#s.mobs,
                     area and " (QuestieDB)" or "", s.withData, s.logged),
+                  s.avgLevel and ("Average mob level %.1f; advised %s (the middle 70%% of normal mobs, by spawn points)"):format(
+                    s.avgLevel, LevelText(s.minLevel, s.maxLevel)) or nil,
                   s.best and ("Best: %s, %s per kill"):format(s.best.name, Money(s.best.value.total)) or nil,
                   CONF_HELP, "Click for its mobs." },
-        sort = { name = name, level = s.minLevel or 0, mobs = #s.mobs, withData = s.withData, logged = s.logged,
+        sort = { name = name, avgLevel = s.avgLevel or 999, level = s.minLevel or 999, mobs = #s.mobs,
+                 withData = s.withData, logged = s.logged,
                  best = s.best and s.best.value.total or -1, avg = avg or -1,
                  conf = s.high * 1e4 + s.medium * 100 + s.low },
-        cells = { name, LevelText(s.minLevel, s.maxLevel), #s.mobs, s.withData, s.logged,
+        cells = { name, s.avgLevel and ("%.1f"):format(s.avgLevel) or "?", LevelText(s.minLevel, s.maxLevel), #s.mobs,
+                  s.withData, s.logged,
                   s.best and Money(s.best.value.total) or "-", avg and Money(avg) or "-", ConfCounts(s) },
         open = function() OpenZone(name, area or nil) end,
       }

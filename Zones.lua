@@ -18,6 +18,13 @@ function ns:QuestieAvailable()
   return DB() ~= nil and DB().Npc ~= nil
 end
 
+-- A level QuestieDB gives, or 0 when unknown or a placeholder (-1, 9999: scaled or special NPCs).
+local MAX_LEVEL = 63
+local function Level(v)
+  v = tonumber(v) or 0
+  return (v >= 1 and v <= MAX_LEVEL) and v or 0
+end
+
 local function AreaName(id)
   return C_Map and C_Map.GetAreaInfo and C_Map.GetAreaInfo(id) or nil
 end
@@ -52,8 +59,8 @@ function ns:ZoneIndex(onDone)
               local sx, sy = 0, 0
               for _, p in ipairs(points) do sx, sy = sx + (p[1] or 0), sy + (p[2] or 0) end
               z.mobs[#z.mobs + 1] = {
-                id = id, name = Npc.name(id) or ("NPC " .. id), minLevel = Npc.minLevel(id) or 0,
-                maxLevel = Npc.maxLevel(id) or 0, rank = Npc.rank(id) or 0, spawns = #points,
+                id = id, name = Npc.name(id) or ("NPC " .. id), minLevel = Level(Npc.minLevel(id)),
+                maxLevel = Level(Npc.maxLevel(id)), rank = Npc.rank(id) or 0, spawns = #points,
                 x = sx / #points, y = sy / #points,
               }
             end
