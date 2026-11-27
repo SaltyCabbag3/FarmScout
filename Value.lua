@@ -54,17 +54,22 @@ function ns:BagValue(bag)
   return total, unknown
 end
 
--- A mob's value: per looted corpse (money + items), per gathered corpse, and the sum per
--- kill when everything is gathered too. Returns a table, or nil before the first corpse.
-function ns:MobValue(m)
-  if not m or m.looted == 0 then return nil end
-  local items, unknown = self:BagValue(m.items)
-  local v = { money = m.money / m.looted, items = items / m.looted, unknown = unknown }
-  v.loot = v.money + v.items
-  if m.gathered > 0 then
-    local g = self:BagValue(m.gather)
-    v.gather = g / m.gathered
+-- A mob's value per corpse from the observed layers (you + shared) and the external one
+-- (Layers.lua): money per looted corpse (observed only: ForeverDB has no money data), items by
+-- each drop's blended chance x its average stack x item value, gathering per gathered corpse.
+-- Returns a table, or nil when nothing is known.
+function ns:MobValue(npc, name)
+  local lines, o = self:DropLines(npc, name)
+  if #lines == 0 and not o then return nil end
+  local items, unknown = 0, 0
+  for _, l in ipairs(lines) do
+    local value = self:ItemValue(l.item)
+    if value then items = items + (l.rate or 0) * l.stack * value else unknown = unknown + 1 end
   end
+  local v = { items = items, unknown = unknown, looted = o and o.looted or 0 }
+  v.money = o and o.looted > 0 and o.money / o.looted or nil
+  v.loot = (v.money or 0) + v.items
+  if o and o.gathered > 0 then v.gather = self:BagValue(o.gather) / o.gathered end
   v.total = v.loot + (v.gather or 0)
   return v
 end

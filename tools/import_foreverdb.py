@@ -6,6 +6,12 @@
                          in order and each boss's loot "item:pct:src[:h[:kills[:seen]]]" (pct in
                          percent, 0 unknown; src f = measured in Forever over `kills` looted kills,
                          c = Classic's chance), plus trash drops.
+  Per-creature drops     every (creature, item) drop chance ForeverDB has, for checking and
+                         blending with FarmScout's own counts: boss loot (above), Data/QuestRates.lua
+                         (quest items ForeverDB players measured) and Data/LootCommunity.lua (other
+                         players' counts, Drop Tables contributors, CC BY-SA 4.0, by creature name).
+                         Each "item:pct:n:src" with n = corpses or kills behind it (0 unknown) and
+                         src f measured in Forever, c Classic, q quest rate, m community.
   Auction house market   ForeverDB's Data/Market.lua: Blizzard's auction house data per region, one
                          string per ruleset and side (";item,market,lowest,perDay,units;..."), kept as
                          is and read in game for your auction house only.
@@ -36,6 +42,8 @@ def table_at(text, marker):
 
 def main():
     loot_text = (SRC / "Loot.lua").read_text(encoding="utf-8")
+    qr_text = (SRC / "QuestRates.lua").read_text(encoding="utf-8")
+    lc_text = (SRC / "LootCommunity.lua").read_text(encoding="utf-8")
     market_text = (SRC / "Market.lua").read_text(encoding="utf-8")
     header = loot_text.splitlines()[0]  # "-- Data: ForeverDB.net (https://foreverdb.net), build ..."
     loot = table_at(loot_text, "ns.lootDB =")
@@ -63,6 +71,45 @@ def main():
                                                                        lua_str(b.get("loot", ""))))
         out.append("    }, trash = %s }," % lua_str(inst.get("trash", "") if isinstance(inst.get("trash"), str) else ""))
     out.append("  },")
+
+    # per creature: { [npc] = {item: (pct, n, src)} }, community by name
+    by_npc, by_name = {}, {}
+    for inst in loot["inst"]:
+        for b in inst.get("bosses", []):
+            rows = by_npc.setdefault(int(b.get("npc", 0)), {})
+            for entry in (b.get("loot") or "").split(";"):
+                f = entry.split(":")
+                if len(f) < 3 or not f[0].isdigit():
+                    continue
+                pct = float(f[1] or 0)
+                kills = int(f[4]) if len(f) > 4 and f[4].isdigit() else 0
+                if pct > 0:
+                    rows[int(f[0])] = (pct, kills if f[2] == "f" else 0, "f" if f[2] == "f" else "c")
+    for item, text in re.findall(r'\[(\d+)\]="([^"]*)"', qr_text):
+        for npc, chance, corpses in re.findall(r"n(\d+):(\d+):(\d+)", text):
+            rows = by_npc.setdefault(int(npc), {})
+            rows.setdefault(int(item), (int(chance) / 100, int(corpses), "q"))
+    lc_items = lc_text.split("ns.lcItem")[1].split("}")[0]
+    for item, text in re.findall(r'\[(\d+)\]="([^"]*)"', lc_items):
+        for part in text.split(";"):
+            f = part.split("~")
+            if len(f) == 3 and f[1].isdigit():
+                by_name.setdefault(f[0], {})[int(item)] = (int(f[1]) / 100, int(f[2]), "m")
+
+    def enc(rows):
+        return ";".join("%d:%s:%d:%s" % (i, ("%.2f" % p).rstrip("0").rstrip("."), n, src)
+                        for i, (p, n, src) in sorted(rows.items(), key=lambda kv: -kv[1][0]))
+    out.append("  -- per creature: [npc] = \"item:pct:n:src;...\" (src f Forever-measured, c Classic, q quest rate)")
+    out.append("  creatures = {")
+    for npc in sorted(by_npc):
+        if npc and by_npc[npc]:
+            out.append("    [%d] = %s," % (npc, lua_str(enc(by_npc[npc]))))
+    out.append("  },")
+    out.append("  -- other players' counts by creature name (Drop Tables contributors, CC BY-SA 4.0): src m")
+    out.append("  creaturesByName = {")
+    for name in sorted(by_name):
+        out.append("    [%s] = %s," % (lua_str(name), lua_str(enc(by_name[name]))))
+    out.append("  },")
     out.append("  -- Blizzard's auction house data per region: at = when, houses[\"ruleset|side\"] = \";item,market,lowest,perDay,units;...\"")
     out.append("  market = {")
     for region, data in market.get("regions", {}).items():
@@ -75,6 +122,7 @@ def main():
     path = ADDON / "ForeverData.lua"
     path.write_text("\n".join(out) + "\n", encoding="utf-8")
     houses = sum(len(d.get("houses") or {}) for d in market.get("regions", {}).values())
+    print(f"per-creature drops: {len(by_npc)} creatures by ID, {len(by_name)} by name")
     print(f"wrote {path}: {len(loot['inst'])} instances, {bosses_total} bosses, "
           f"market for {', '.join(market.get('regions', {}))} ({houses} houses), loot built {loot.get('built')}")
 

@@ -14,8 +14,10 @@ local ADDON, ns = ...
              gap is under GAP seconds (longer gaps are travel, vendoring, AFK, and are not
              counted). Kills per hour and gold per hour come from it.
   Storage (FarmScoutDB)
-    mobs[npcID]  = { name =, kills =, looted =, money =, items = { [itemID] = count },
-                     gathered =, gather = { [itemID] = count }, zone = last zone, level = }
+    mobs[npcID]  = { name =, looted =, money =, items = { [itemID] = quantity },
+                     hits = { [itemID] = corpses that dropped it }, gathered =,
+                     gather = { [itemID] = quantity }, zone = last zone, level = }
+    shared[id]   = other users' logs (Share.lua, Layers.lua); contributor = your random ID
     zones[name]  = { seconds = farming time, kills =, corpses = looted, value = copper looted
                      there (items valued when looted) }
   Valuation (Value.lua), camps from QuestieDB (Spots.lua), window (UI.lua).
@@ -43,10 +45,11 @@ end
 local function Mob(id, name)
   local m = ns.db.mobs[id]
   if not m then
-    m = { kills = 0, looted = 0, money = 0, items = {}, gathered = 0, gather = {} }
+    m = { kills = 0, looted = 0, money = 0, items = {}, hits = {}, gathered = 0, gather = {} }
     ns.db.mobs[id] = m
   end
   if name and name ~= "" then m.name = name end
+  m.hits = m.hits or {}
   return m
 end
 ns.Mob = Mob
@@ -133,6 +136,7 @@ local function ReadLoot()
         elseif item then
           local bucket = gathering and m.gather or m.items
           bucket[item] = (bucket[item] or 0) + qty
+          if not gathering then m.hits[item] = (m.hits[item] or 0) + 1 end
           zoneValue = zoneValue + qty * (ns:ItemValue(item) or 0)
         end
       end
@@ -186,8 +190,10 @@ frame:SetScript("OnEvent", function(self, event, ...)
 end)
 
 -- The window redraws when data changed (UI.lua).
+ns.changeGen = 0
 function ns:Changed()
   self.dirty = true
+  self.changeGen = self.changeGen + 1
 end
 
 SLASH_FARMSCOUT1 = "/farmscout"
@@ -203,10 +209,12 @@ SlashCmdList.FARMSCOUT = function(msg)
     ns.db.market = nil
     ns:Changed()
     ns.Print("Market prices: region and ruleset from your realm's name again.")
+  elseif msg == "share" then
+    ns:ToggleShare()
   elseif msg == "reset" then
     StaticPopup_Show("FARMSCOUT_RESET")
   elseif msg == "help" then
-    ns.Print("/fs - open the window; /fs reset - forget everything logged; "
+    ns.Print("/fs - open the window; /fs share - export your log / import others'; /fs reset - forget your log; "
       .. "/fs market eu|us normal|pvp|rp|rppvp - which market prices to use (/fs market auto: from the realm name)")
   else
     ns:ToggleWindow()

@@ -2,9 +2,10 @@ local _, ns = ...
 
 --[[
   Window (/fs). Tabs:
-    Mobs   every mob you looted: corpses, money, items and gathering per corpse, total per
-           kill, and gold per hour at that zone's measured kill rate. Hover: its drops with
-           their chance and value.
+    Mobs   every mob looted by you or the shared logs (Layers.lua): corpses (yours, others'),
+           money, items and gathering per corpse, total per kill, gold per hour at that zone's
+           measured kill rate, and the check of its drop chances against ForeverDB's. Hover:
+           each drop with the counts, ForeverDB's chance, the check and the chance used.
     Zones  farming time, kills per hour, gold per hour (loot valued when looted).
     Spots  hostile mobs with spawns in your current zone (QuestieDB): level range, spawn
            points, rough location, and your log's value per kill where you have one.
@@ -22,9 +23,9 @@ local state = { tab = "mobs", sort = { mobs = { "hour", true }, zones = { "hour"
 
 local COLUMNS = {
   mobs = {
-    { "Mob", 170, "name" }, { "Lvl", 34, "level" }, { "Zone", 120, "zone" }, { "Corpses", 54, "looted" },
-    { "Money", 70, "money" }, { "Items", 70, "items" }, { "Gather", 70, "gather" }, { "Per kill", 74, "total" },
-    { "Gold/hour", 84, "hour" },
+    { "Mob", 160, "name" }, { "Lvl", 30, "level" }, { "You", 40, "mine" }, { "Others", 50, "others" },
+    { "Money", 66, "money" }, { "Items", 66, "items" }, { "Gather", 60, "gather" }, { "Per kill", 70, "total" },
+    { "Gold/hour", 80, "hour" }, { "Check", 80, "check" },
   },
   zones = {
     { "Zone", 200, "name" }, { "Farming time", 90, "seconds" }, { "Kills", 60, "kills" },
@@ -59,42 +60,68 @@ local function ItemName(id)
   return color and (color.hex .. name .. "|r") or name
 end
 
+-- One tooltip line per drop: observed counts (you + others), the external chance, the check,
+-- and the chance used.
+local function Pct(x) return x and ("%.1f%%"):format(x * 100) or "-" end
+local function DropLineText(l)
+  local parts = { ItemName(l.item) .. ":" }
+  if l.n > 0 then parts[#parts + 1] = ("seen %d/%d (%s)"):format(l.k, l.n, Pct(l.obs)) end
+  if l.ext then
+    parts[#parts + 1] = ("ForeverDB %s%s"):format(Pct(l.ext.p), l.ext.n > 0 and (" over " .. l.ext.n) or (" (" .. l.ext.src .. ")"))
+  end
+  if l.pv then parts[#parts + 1] = ("%s |cffaaaaaap=%.3f|r"):format(l.checkText, l.pv) end
+  parts[#parts + 1] = ("-> %s"):format(Pct(l.rate))
+  local value = ns:ItemValue(l.item)
+  if value then parts[#parts + 1] = ("x %s"):format(ns.Money(value * l.stack)) end
+  return table.concat(parts, " ")
+end
+ns.DropLineText = DropLineText
+
+local function CheckCell(changed, doubtful, checked)
+  if checked == 0 then return "|cffaaaaaa-|r" end
+  if changed > 0 then return ("|cffff4040%d changed|r"):format(changed) end
+  if doubtful > 0 then return ("|cffffa040%d doubtful|r"):format(doubtful) end
+  return ("|cff40ff40%d ok|r"):format(checked)
+end
+
 -- Rows ------------------------------------------------------------------------------------
 local function MobRows()
   local rows = {}
-  for id, m in pairs(ns.db.mobs) do
-    local v = ns:MobValue(m)
+  for id in pairs(ns:ObservedIds()) do
+    local o = ns:Observed(id)
+    local v = o and ns:MobValue(id, o.name)
     if v then
-      local rate = ns:ZoneRate(m.zone)
+      local rate = ns:ZoneRate(o.zone)
       local hour = rate and v.total * rate
-      local lines = { ("%d corpses looted, %d gathered"):format(m.looted, m.gathered),
-                      "Money per corpse: " .. ns.Money(v.money) }
-      local drops = {}
-      for item, count in pairs(m.items) do drops[#drops + 1] = { item, count, false } end
-      for item, count in pairs(m.gather) do drops[#drops + 1] = { item, count, true } end
-      table.sort(drops, function(a, b)
-        return (ns:ItemValue(a[1]) or 0) * a[2] > (ns:ItemValue(b[1]) or 0) * b[2]
-      end)
-      for i, d in ipairs(drops) do
-        if i > 14 then lines[#lines + 1] = ("... and %d more"):format(#drops - 14) break end
-        local per = d[3] and m.gathered or m.looted
-        local value, via = ns:ItemValue(d[1])
-        lines[#lines + 1] = ("%s%s: %d (%.1f per %s)  %s each%s"):format(d[3] and "[gather] " or "",
-          ItemName(d[1]), d[2], d[2] / math.max(per, 1), d[3] and "gathering" or "corpse",
-          value and ns.Money(value) or "?", via and (" |cffaaaaaa(" .. via .. ")|r") or "")
+      local changed, doubtful, checked = ns:CheckSummary(id, o.name)
+      local lines = {
+        ("%d corpses looted (%d by you, %d by %d other%s), %d gathered"):format(o.looted, o.mine, o.others,
+          o.contributors, o.contributors == 1 and "" or "s", o.gathered),
+        "Money per corpse: " .. ns.Money(v.money) .. (o.zone and ("   Zone: " .. o.zone) or ""),
+      }
+      local dropLines = ns:DropLines(id, o.name)
+      for i, l in ipairs(dropLines) do
+        if i > 14 then lines[#lines + 1] = ("... and %d more"):format(#dropLines - 14) break end
+        lines[#lines + 1] = DropLineText(l)
       end
-      if rate then
-        lines[#lines + 1] = ("%s: %.0f kills per hour measured"):format(m.zone, rate)
-      else
-        lines[#lines + 1] = "Gold per hour needs a few minutes of farming in its zone."
+      for item, q in pairs(o.gather) do
+        lines[#lines + 1] = ("[gather] %s: %d (%.1f per gathering)"):format(ItemName(item), q, q / math.max(o.gathered, 1))
       end
+      if checked > 0 then
+        lines[#lines + 1] = "Check: how likely your counts are if ForeverDB's chance held. changed? = under 1%, "
+          .. "doubtful = under 5%. With 20+ corpses a changed chance is replaced by yours."
+      end
+      lines[#lines + 1] = rate and ("%s: %.0f kills per hour measured"):format(o.zone, rate)
+        or "Gold per hour needs a few minutes of farming in its zone."
       rows[#rows + 1] = {
-        tip = m.name or ("NPC " .. id), lines = lines,
-        sort = { name = m.name or "", level = m.level or 0, zone = m.zone or "", looted = m.looted, money = v.money,
-                 items = v.items, gather = v.gather or 0, total = v.total, hour = hour or -1 },
-        cells = { m.name or ("NPC " .. id), m.level or "?", m.zone or "?", m.looted, ns.Money(v.money),
+        tip = o.name or ("NPC " .. id), lines = lines,
+        sort = { name = o.name or "", level = o.level or 0, mine = o.mine, others = o.others, money = v.money or 0,
+                 items = v.items, gather = v.gather or 0, total = v.total, hour = hour or -1,
+                 check = changed * 1000 + doubtful * 10 + checked * 0.01 },
+        cells = { o.name or ("NPC " .. id), o.level or "?", o.mine, o.others, ns.Money(v.money),
                   ns.Money(v.items) .. (v.unknown > 0 and " |cffaaaaaa+?|r" or ""),
-                  v.gather and ns.Money(v.gather) or "-", ns.Money(v.total), hour and ns.Money(hour) or "-" },
+                  v.gather and ns.Money(v.gather) or "-", ns.Money(v.total), hour and ns.Money(hour) or "-",
+                  CheckCell(changed, doubtful, checked) },
       }
     end
   end
@@ -135,21 +162,23 @@ local function SpotRows()
   local rows = {}
   for _, s in ipairs(spots) do
     if s.maxLevel >= level - 6 and s.minLevel <= level + 3 then
-      local m = ns.db.mobs[s.id]
-      local v = ns:MobValue(m)
+      local o = ns:Observed(s.id)
+      local v = ns:MobValue(s.id, s.name)
       local hour = v and rate and v.total * rate
       local lvl = s.minLevel == s.maxLevel and tostring(s.minLevel) or (s.minLevel .. "-" .. s.maxLevel)
       rows[#rows + 1] = {
         tip = s.name, lines = {
           ("%d spawn points in %s, centred around %.0f, %.0f"):format(s.spawns, zone, s.x, s.y),
           s.rank > 0 and "|cffff8040Elite or rare|r" or nil,
-          v and ("Your log: %s per kill over %d corpses"):format(ns.Money(v.total), m.looted) or "Not in your log yet.",
+          v and (o and ("Logged: %s per kill over %d corpses (you and shared)"):format(ns.Money(v.total), o.looted)
+            or ("ForeverDB's drop chances: %s per kill in items (no money data)"):format(ns.Money(v.total)))
+            or "No drop data yet.",
         },
         sort = { name = s.name, level = s.minLevel, spawns = s.spawns, where = s.x, total = v and v.total or -1,
-                 hour = hour or -1, looted = m and m.looted or 0 },
+                 hour = hour or -1, looted = o and o.looted or 0 },
         cells = { (s.rank > 0 and "|cffff8040" or "") .. s.name .. (s.rank > 0 and "|r" or ""), lvl, s.spawns,
-                  ("%.0f, %.0f"):format(s.x, s.y), v and ns.Money(v.total) or "?", hour and ns.Money(hour) or "-",
-                  m and m.looted or 0 },
+                  ("%.0f, %.0f"):format(s.x, s.y), v and (ns.Money(v.total) .. (o and "" or " |cffaaaaaa(db)|r")) or "?",
+                  hour and ns.Money(hour) or "-", o and o.looted or 0 },
       }
     end
   end
@@ -168,15 +197,16 @@ local function DungeonRows()
   for _, inst in ipairs(ns.FDB.instances) do
     local clear, measured, n, lines = 0, 0, 0, {}
     for i, boss in ipairs(inst.bosses) do
-      local value, entries, share = ns:BossValue(boss)
+      local value, entries, share, changed = ns:BossValue(boss)
       clear, measured, n = clear + value, measured + share, n + 1
       local top = {}
       for k = 1, math.min(3, #entries) do
         local e = entries[k]
-        top[k] = ("%s %.1f%%"):format(ItemName(e[1]), e[2])
+        top[k] = ("%s %.1f%%"):format(ItemName(e.item), (e.rate or 0) * 100)
       end
-      lines[#lines + 1] = ("%d. %s: %s%s"):format(i, boss.name, ns.Money(value),
-        #top > 0 and ("  |cffaaaaaa(" .. table.concat(top, ", ") .. ")|r") or "")
+      lines[#lines + 1] = ("%d. %s: %s%s%s"):format(i, boss.name, ns.Money(value),
+        #top > 0 and ("  |cffaaaaaa(" .. table.concat(top, ", ") .. ")|r") or "",
+        changed > 0 and (" |cffff4040%d changed?|r"):format(changed) or "")
     end
     local lo = tonumber((inst.lv or ""):match("^(%d+)")) or 0
     lines[#lines + 1] = "Solo clear, you loot everything; item values as on the Mobs tab. Trash not included."
@@ -200,7 +230,7 @@ local function BuildList(parent)
   t:SetPoint("TOPLEFT", 12, -56)
   t:SetPoint("BOTTOMRIGHT", -12, 30)
   t.heads, t.rows, t.data, t.offset = {}, {}, {}, 0
-  for i = 1, 9 do
+  for i = 1, 10 do
     local h = CreateFrame("Button", nil, t)
     h:SetHeight(ROW_H)
     h.text = Text(h, "GameFontNormalSmall")
@@ -222,7 +252,7 @@ local function BuildList(parent)
     hl:SetAllPoints()
     hl:SetColorTexture(1, 1, 1, 0.08)
     row.cells = {}
-    for i = 1, 9 do row.cells[i] = Text(row) end
+    for i = 1, 10 do row.cells[i] = Text(row) end
     row:SetScript("OnEnter", function(self)
       if not self.item then return end
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT")

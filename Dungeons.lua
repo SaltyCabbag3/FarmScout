@@ -74,18 +74,21 @@ local function Entries(text)
 end
 ns.LootEntries = Entries
 
--- Expected value of a boss: copper, its entries sorted by expected value, share measured in Forever.
+-- Expected value of a boss: copper, its drop lines (Layers.lua: ForeverDB's chances blended
+-- with what FarmScout users looted from it) sorted by expected value, the share of lines
+-- measured in Forever (by ForeverDB or FarmScout users), and how many lines don't fit.
 function ns:BossValue(boss)
-  local entries = Entries(boss.loot)
-  local total, measured, all = 0, 0, 0
-  for _, e in ipairs(entries) do
-    local v = self:ItemValue(e[1]) or 0
-    e.value = v
-    e.expected = v * e[2] / 100
-    total = total + e.expected
+  local lines = self:DropLines(tonumber(boss.npc), boss.name)
+  local total, measured, all, changed = 0, 0, 0, 0
+  for _, l in ipairs(lines) do
+    local v = self:ItemValue(l.item) or 0
+    l.value = v
+    l.expected = v * (l.rate or 0) * l.stack
+    total = total + l.expected
     all = all + 1
-    if e[3] then measured = measured + 1 end
+    if l.n > 0 or (l.ext and l.ext.src ~= "c") then measured = measured + 1 end
+    if l.check == "changed" then changed = changed + 1 end
   end
-  table.sort(entries, function(a, b) return a.expected > b.expected end)
-  return total, entries, all > 0 and measured / all or 0
+  table.sort(lines, function(a, b) return a.expected > b.expected end)
+  return total, lines, all > 0 and measured / all or 0, changed
 end

@@ -13,8 +13,17 @@ ForeverData.lua: Data from ForeverDB.net (https://foreverdb.net)
   ForeverDB's data is Copyright (C) 2026 ForeverDB.net, GPL-3.0 with an attribution
   term: reuse requires the credit "Data from ForeverDB.net (https://foreverdb.net)",
   which is kept in the file's header, in FarmScout.toc and in the Dungeons tab.
+  Per-creature drop chances (ForeverData.lua creatures / creaturesByName): ForeverDB's
+  boss loot, its Data/QuestRates.lua (measured by ForeverDB players) and its
+  Data/LootCommunity.lua: other players' drop counts from the Drop Tables contributors,
+  https://github.com/valcheffnet/DropTables (Drop Tables players, Blackthornes Farmer (MIT)
+  and EG Link output (CC BY 4.0)), licensed CC BY-SA 4.0 and shared by ForeverDB.net under
+  GPL-3.0. Credit: "Drop Tables contributors, https://github.com/valcheffnet/DropTables".
   Classic loot chances: CMaNGOS classic-db (https://github.com/cmangos/classic-db),
   GPL-3.0, Copyright (C) the CMaNGOS project and its contributors.
+
+CommunityData.lua: FarmScout users' shared logs (tools/merge_shares.py), contributed under
+FarmScout's licence by the players who shared them.
 
 Optional, read at run time (not shipped): ProfScan's price API, Auctionator's API,
 QuestieDB's NPC data (GPL-3.0).
