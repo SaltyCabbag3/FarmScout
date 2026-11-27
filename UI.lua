@@ -114,11 +114,11 @@ local function MobRows()
       lines[#lines + 1] = rate and ("%s: %.0f kills per hour measured"):format(o.zone, rate)
         or "Gold per hour needs a few minutes of farming in its zone."
       rows[#rows + 1] = {
-        tip = o.name or ("NPC " .. id), lines = lines,
-        sort = { name = o.name or "", level = o.level or 0, mine = o.mine, others = o.others, money = v.money or 0,
+        tip = ns:MobName(id, o.name), lines = lines,
+        sort = { name = ns:MobName(id, o.name), level = o.level or 0, mine = o.mine, others = o.others, money = v.money or 0,
                  items = v.items, gather = v.gather or 0, total = v.total, hour = hour or -1,
                  check = changed * 1000 + doubtful * 10 + checked * 0.01 },
-        cells = { o.name or ("NPC " .. id), o.level or "?", o.mine, o.others, ns.Money(v.money),
+        cells = { ns:MobName(id, o.name), o.level or "?", o.mine, o.others, ns.Money(v.money),
                   ns.Money(v.items) .. (v.unknown > 0 and " |cffaaaaaa+?|r" or ""),
                   v.gather and ns.Money(v.gather) or "-", ns.Money(v.total), hour and ns.Money(hour) or "-",
                   CheckCell(changed, doubtful, checked) },

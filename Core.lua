@@ -25,7 +25,7 @@ local ADDON, ns = ...
 
 ns.GAP = 300 -- seconds: a longer pause between kills in a zone isn't farming time
 
-local DEFAULTS = { mobs = {}, zones = {}, version = 1 }
+local DEFAULTS = { mobs = {}, zones = {}, names = {}, version = 1 }
 local frame = CreateFrame("Frame")
 ns.frame = frame
 
@@ -42,6 +42,29 @@ local function Zone()
   return GetRealZoneText() or "?"
 end
 
+-- Names and levels of mobs seen (target, mouseover, nameplates): names are kept
+-- (FarmScoutDB.names), levels for this session, so a corpse looted later gets them.
+local seenLevel = {}
+
+local function Readable(v)
+  return v ~= nil and not (issecretvalue and issecretvalue(v))
+end
+
+local function SeeUnit(unit)
+  local guid = UnitGUID(unit)
+  if not Readable(guid) then return end
+  local id = ns.NpcID(guid)
+  if not id then return end
+  local name, level = UnitName(unit), UnitLevel(unit)
+  if Readable(name) and name ~= "" then ns.db.names[id] = name end
+  if Readable(level) and level > 0 then seenLevel[id] = level end
+  local m = ns.db.mobs[id]
+  if m then
+    m.name = m.name or ns.db.names[id]
+    if seenLevel[id] then m.level = seenLevel[id] end
+  end
+end
+
 local function Mob(id, name)
   local m = ns.db.mobs[id]
   if not m then
@@ -49,10 +72,23 @@ local function Mob(id, name)
     ns.db.mobs[id] = m
   end
   if name and name ~= "" then m.name = name end
+  m.name = m.name or ns.db.names[id]
+  m.level = m.level or seenLevel[id]
   m.hits = m.hits or {}
   return m
 end
 ns.Mob = Mob
+
+-- A mob's name: as logged, as seen in game, from QuestieDB, else "NPC <id>".
+function ns:MobName(id, known)
+  if known and known ~= "" then return known end
+  local name = self.db.names[id]
+  if not name and LibQuestieDB and LibQuestieDB.Npc and LibQuestieDB.Npc.name then
+    local ok, qname = pcall(LibQuestieDB.Npc.name, id)
+    if ok and qname then name = qname end
+  end
+  return name or ("NPC " .. tostring(id))
+end
 
 -- Farming time -------------------------------------------------------------------------
 -- Activity = a newly looted corpse. Farming time grows by the gap since the last activity
@@ -168,6 +204,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
     self:RegisterEvent("LOOT_CLOSED")
     self:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
     self:RegisterEvent("PLAYER_TARGET_CHANGED")
+    self:RegisterEvent("NAME_PLATE_UNIT_ADDED")
     self:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
     local _, _, spellID = ...
@@ -176,16 +213,12 @@ frame:SetScript("OnEvent", function(self, event, ...)
     ReadLoot()
   elseif event == "LOOT_CLOSED" then
     reading = false
-  elseif event == "UPDATE_MOUSEOVER_UNIT" or event == "PLAYER_TARGET_CHANGED" then
-    -- remember levels of mobs seen, for the window
-    local unit = event == "UPDATE_MOUSEOVER_UNIT" and "mouseover" or "target"
-    local id = ns.NpcID(UnitGUID(unit))
-    local m = id and ns.db.mobs[id]
-    if m then
-      local level = UnitLevel(unit)
-      if level and level > 0 then m.level = level end
-      m.name = m.name or UnitName(unit)
-    end
+  elseif event == "UPDATE_MOUSEOVER_UNIT" then
+    SeeUnit("mouseover")
+  elseif event == "PLAYER_TARGET_CHANGED" then
+    SeeUnit("target")
+  elseif event == "NAME_PLATE_UNIT_ADDED" then
+    SeeUnit((...))
   end
 end)
 

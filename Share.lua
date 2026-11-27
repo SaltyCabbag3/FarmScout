@@ -26,7 +26,7 @@ local function EncodeMob(npc, m)
   end
   for item, q in pairs(m.gather or {}) do gather[#gather + 1] = ("%d:%d"):format(item, q) end
   return ("%d,%d,%d,%d,%d,%s,%s;%s;%s"):format(npc, m.looted or 0, m.money or 0, m.gathered or 0, m.level or 0,
-    Clean(m.zone), Clean(m.name), table.concat(items, ","), table.concat(gather, ","))
+    Clean(m.zone), Clean(m.name or (ns.db.names and ns.db.names[npc])), table.concat(items, ","), table.concat(gather, ","))
 end
 
 -- Your log as a share string.

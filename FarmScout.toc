@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: FarmScout
 ## Notes: Logs your kills and loot, values them with ProfScan/Auctionator prices, and ranks mobs, zones and nearby camps by gold per hour
-## Version: 0.3.0
+## Version: 0.3.1
 ## SavedVariables: FarmScoutDB
 ## OptionalDeps: ProfScan, Auctionator, QuestieDB
 ## X-Credits: Data from ForeverDB.net (https://foreverdb.net): dungeon loot and auction house market data (ForeverData.lua), GPL-3.0, and per-creature drop chances incl. Drop Tables contributors (CC BY-SA 4.0, https://github.com/valcheffnet/DropTables); see NOTICE.txt
